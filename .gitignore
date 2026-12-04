@@ -1,0 +1,19 @@
+# Data, storage, model runs and caches
+data/
+storage/
+runs/
+/yolo*.pt
+
+# Virtual environments
+.venv/
+.venv-label/
+
+# Python / tooling caches
+__pycache__/
+*.py[cod]
+*$py.class
+.pytest_cache/
+.ruff_cache/
+
+# OS files
+.DS_Store

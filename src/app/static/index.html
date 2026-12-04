@@ -1,0 +1,352 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>FruitLens — Визуальный учёт фруктов и КБЖУ</title>
+  <link rel="stylesheet" href="/static/styles.css" />
+</head>
+<body>
+  <header class="app-header">
+    <div class="header-inner">
+      <div class="brand">
+        <span class="brand-logo" aria-hidden="true">
+          <svg width="26" height="26" viewBox="0 0 28 28" fill="none">
+            <rect width="28" height="28" rx="8" fill="#0F172A" />
+            <circle cx="14" cy="15" r="7" stroke="#22C55E" stroke-width="2.2" />
+            <rect x="6" y="7" width="16" height="16" rx="3" stroke="#EF4444" stroke-width="1.5" stroke-dasharray="3 2" />
+            <circle cx="14" cy="15" r="2.2" fill="#EAB308" />
+          </svg>
+        </span>
+        <div class="brand-text">
+          <span class="brand-title">FruitLens</span>
+          <span class="brand-sub">Детекция рамок и анализ КБЖУ</span>
+        </div>
+      </div>
+
+      <nav class="header-tabs" role="tablist" aria-label="Разделы приложения">
+        <button
+          id="tab-btn-analyze"
+          class="tab-btn active"
+          type="button"
+          role="tab"
+          aria-selected="true"
+          data-tab="analyze"
+        >
+          Анализ фото
+        </button>
+        <button
+          id="tab-btn-history"
+          class="tab-btn"
+          type="button"
+          role="tab"
+          aria-selected="false"
+          data-tab="history"
+        >
+          История и экспорт
+          <span id="history-count-badge" class="count-pill">0</span>
+        </button>
+      </nav>
+
+      <div id="tech-badge" class="tech-badge" title="Статус модели и устройства">
+        <span id="health-dot" class="status-dot"></span>
+        <span id="tech-badge-text">Загрузка модели...</span>
+      </div>
+    </div>
+  </header>
+
+  <main class="app-main">
+    <!-- TAB 1: ANALYZE -->
+    <section id="tab-analyze" class="tab-panel active">
+      <div class="analyze-layout">
+        <!-- Left 60%: Upload & Interactive Bounding-Box Canvas -->
+        <div class="panel-col-left">
+          <div class="card canvas-card">
+            <div class="card-toolbar">
+              <div class="layer-switch" role="group" aria-label="Режим отображения слоёв">
+                <button type="button" class="layer-btn active" data-layer="boxes_labels">
+                  Рамки + подписи
+                </button>
+                <button type="button" class="layer-btn" data-layer="boxes">
+                  Только рамки
+                </button>
+                <button type="button" class="layer-btn" data-layer="original">
+                  Оригинал
+                </button>
+              </div>
+              <div class="toolbar-actions">
+                <button id="btn-pick-another" type="button" class="btn btn-secondary btn-sm hidden">
+                  Загрузить другое фото
+                </button>
+              </div>
+            </div>
+
+            <div id="dropzone" class="dropzone" tabindex="0" role="button" aria-label="Загрузить фото JPEG или PNG">
+              <input
+                id="file-input"
+                type="file"
+                accept="image/jpeg,image/png,.jpg,.jpeg,.png"
+                class="sr-only"
+              />
+              <div class="dropzone-content">
+                <div class="dropzone-icon" aria-hidden="true">
+                  <svg width="42" height="42" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6">
+                    <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4" />
+                    <polyline points="17 8 12 3 7 8" />
+                    <line x1="12" y1="3" x2="12" y2="15" />
+                  </svg>
+                </div>
+                <p class="dropzone-title">Перетащите фото сюда или выберите файл</p>
+                <p class="dropzone-hint">Поддерживаются JPEG и PNG до 20 МБ (с учётом EXIF-ориентации)</p>
+                <span class="btn btn-primary btn-sm">Выбрать фото</span>
+              </div>
+            </div>
+
+            <div id="canvas-stage" class="canvas-stage hidden">
+              <canvas id="analyze-canvas"></canvas>
+              <div id="analyze-loading" class="canvas-overlay hidden">
+                <div class="spinner"></div>
+                <span>Выполняется локальная детекция...</span>
+              </div>
+            </div>
+
+            <div id="image-meta-bar" class="image-meta-bar hidden">
+              <span id="meta-filename"></span>
+              <span id="meta-resolution"></span>
+            </div>
+          </div>
+        </div>
+
+        <!-- Right 40%: Counts, Detections, USDA KBJU, Save -->
+        <div class="panel-col-right">
+          <!-- Counts summary -->
+          <div class="card">
+            <div class="card-header">
+              <h2>Подсчёт объектов</h2>
+              <div class="header-metrics">
+                <span id="badge-total-count" class="metric-chip">Всего: 0</span>
+                <span id="badge-latency" class="metric-chip muted">— мс</span>
+              </div>
+            </div>
+
+            <div class="fruit-counters">
+              <div class="fruit-counter-card" data-fruit="apple">
+                <div class="fc-top">
+                  <span class="class-dot dot-apple"></span>
+                  <span class="fc-label">apple</span>
+                </div>
+                <span id="count-apple" class="fc-value">0</span>
+              </div>
+              <div class="fruit-counter-card" data-fruit="banana">
+                <div class="fc-top">
+                  <span class="class-dot dot-banana"></span>
+                  <span class="fc-label">banana</span>
+                </div>
+                <span id="count-banana" class="fc-value">0</span>
+              </div>
+              <div class="fruit-counter-card" data-fruit="pear">
+                <div class="fc-top">
+                  <span class="class-dot dot-pear"></span>
+                  <span class="fc-label">pear</span>
+                </div>
+                <span id="count-pear" class="fc-value">0</span>
+              </div>
+              <div class="fruit-counter-card" data-fruit="orange">
+                <div class="fc-top">
+                  <span class="class-dot dot-orange"></span>
+                  <span class="fc-label">orange</span>
+                </div>
+                <span id="count-orange" class="fc-value">0</span>
+              </div>
+            </div>
+
+            <div id="empty-scene-banner" class="empty-banner hidden">
+              Целевые фрукты не обнаружены (0 объектов). Сцену всё равно можно сохранить в историю.
+            </div>
+
+            <details id="detections-details" class="detections-details" open>
+              <summary>
+                <span>Список детекций (<span id="detections-summary-count">0</span>)</span>
+                <span class="summary-hint">Наведите для подсветки рамки</span>
+              </summary>
+              <ul id="detections-list" class="detections-list">
+                <li class="detections-empty">Загрузите изображение для анализа.</li>
+              </ul>
+            </details>
+          </div>
+
+          <!-- USDA KBJU Nutrition Card -->
+          <div class="card">
+            <div class="card-header">
+              <div>
+                <h2>КБЖУ порции</h2>
+                <p id="usda-source-caption" class="usda-caption">
+                  Источник: USDA FoodData Central (SR Legacy) · База расчёта: на 100 г
+                </p>
+              </div>
+            </div>
+
+            <div id="nutrition-rows" class="nutrition-rows">
+              <p class="muted-placeholder">
+                После детекции здесь появятся найденные классы для ввода массы в граммах.
+              </p>
+            </div>
+
+            <div id="nutrition-totals" class="nutrition-totals">
+              <div class="nt-title">Итого по сцене</div>
+              <div class="nt-grid">
+                <div><span>Масса</span><strong id="total-mass-g">0 г</strong></div>
+                <div><span>Ккал</span><strong id="total-kcal">0.0</strong></div>
+                <div><span>Белки</span><strong id="total-protein-g">0.00 г</strong></div>
+                <div><span>Жиры</span><strong id="total-fat-g">0.00 г</strong></div>
+                <div><span>Углеводы</span><strong id="total-carbs-g">0.0 г</strong></div>
+                <div><span>Клетчатка</span><strong id="total-fiber-g">0.0 г</strong></div>
+              </div>
+            </div>
+          </div>
+
+          <!-- Save Scene Card -->
+          <div class="card">
+            <div class="save-form">
+              <label for="scene-note" class="field-label">Заметка к сцене</label>
+              <input
+                id="scene-note"
+                type="text"
+                class="text-input"
+                maxlength="1000"
+                placeholder="Например: Утренняя тарелка или полка №3"
+                disabled
+              />
+              <button id="btn-save-scene" type="button" class="btn btn-primary btn-block" disabled>
+                Сохранить результат в историю
+              </button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- TAB 2: HISTORY & EXPORT -->
+    <section id="tab-history" class="tab-panel">
+      <div class="card history-controls">
+        <div class="filter-row">
+          <div id="history-filters" class="filter-pills" role="group" aria-label="Фильтр сцен">
+            <button type="button" class="filter-pill active" data-fruit="">Все</button>
+            <button type="button" class="filter-pill" data-fruit="apple">
+              <span class="class-dot dot-apple"></span>apple
+            </button>
+            <button type="button" class="filter-pill" data-fruit="banana">
+              <span class="class-dot dot-banana"></span>banana
+            </button>
+            <button type="button" class="filter-pill" data-fruit="pear">
+              <span class="class-dot dot-pear"></span>pear
+            </button>
+            <button type="button" class="filter-pill" data-fruit="orange">
+              <span class="class-dot dot-orange"></span>orange
+            </button>
+            <button type="button" class="filter-pill" data-fruit="empty">Пустые сцены (0)</button>
+          </div>
+
+          <div class="search-box">
+            <input
+              id="history-search"
+              type="search"
+              class="text-input"
+              placeholder="Поиск по заметке или имени файла..."
+            />
+          </div>
+        </div>
+
+        <div class="export-bar">
+          <label class="checkbox-label">
+            <input id="select-all-scenes" type="checkbox" />
+            <span>Выбрать все (<span id="selected-count-label">0</span>)</span>
+          </label>
+
+          <div class="export-actions">
+            <button id="btn-export-sel-csv" type="button" class="btn btn-secondary btn-sm" disabled>
+              Экспорт выбранных (CSV)
+            </button>
+            <button id="btn-export-sel-json" type="button" class="btn btn-secondary btn-sm" disabled>
+              Экспорт выбранных (JSON)
+            </button>
+            <button id="btn-export-all-csv" type="button" class="btn btn-primary btn-sm">
+              Экспорт всей истории (CSV)
+            </button>
+            <button id="btn-export-all-json" type="button" class="btn btn-primary btn-sm">
+              Экспорт всей истории (JSON)
+            </button>
+          </div>
+        </div>
+      </div>
+
+      <div id="history-grid" class="history-grid"></div>
+      <div id="history-empty" class="card history-empty hidden">
+        <p>Сохранённых сцен пока нет или ни одна запись не подходит под фильтр.</p>
+      </div>
+    </section>
+  </main>
+
+  <!-- MODAL: SCENE DETAIL -->
+  <div id="scene-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="modal-title">
+    <div class="modal-dialog">
+      <div class="modal-header">
+        <div>
+          <h2 id="modal-title">Детали сцены</h2>
+          <p id="modal-subtitle" class="modal-subtitle"></p>
+        </div>
+        <button id="btn-modal-close" type="button" class="btn-icon" aria-label="Закрыть">&times;</button>
+      </div>
+
+      <div class="modal-body">
+        <div class="modal-col-left">
+          <div class="card-toolbar modal-toolbar">
+            <div class="layer-switch" role="group" aria-label="Слои в просмотре">
+              <button type="button" class="modal-layer-btn active" data-layer="boxes_labels">
+                Рамки + подписи
+              </button>
+              <button type="button" class="modal-layer-btn" data-layer="boxes">
+                Только рамки
+              </button>
+              <button type="button" class="modal-layer-btn" data-layer="original">
+                Оригинал
+              </button>
+            </div>
+          </div>
+          <div class="canvas-stage modal-canvas-stage">
+            <canvas id="modal-canvas"></canvas>
+          </div>
+        </div>
+
+        <div class="modal-col-right">
+          <div class="modal-meta-box">
+            <div><strong>Заметка:</strong> <span id="modal-note">—</span></div>
+            <div class="modal-stats-line">
+              <span id="modal-total-badge" class="metric-chip">Всего: 0</span>
+              <span id="modal-latency-badge" class="metric-chip muted">— мс</span>
+            </div>
+          </div>
+
+          <h3>Детекции</h3>
+          <ul id="modal-detections-list" class="detections-list"></ul>
+
+          <h3>КБЖУ (USDA, на 100 г)</h3>
+          <div id="modal-nutrition-box" class="modal-nutrition-box"></div>
+        </div>
+      </div>
+
+      <div class="modal-footer">
+        <div class="modal-footer-left">
+          <button id="btn-modal-csv" type="button" class="btn btn-secondary btn-sm">Скачать CSV</button>
+          <button id="btn-modal-json" type="button" class="btn btn-secondary btn-sm">Скачать JSON</button>
+        </div>
+        <button id="btn-modal-delete" type="button" class="btn btn-danger btn-sm">Удалить сцену</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="toast-container" class="toast-container" aria-live="polite"></div>
+
+  <script src="/static/app.js"></script>
+</body>
+</html>

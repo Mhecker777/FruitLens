@@ -1,0 +1,56 @@
+{
+  "source": "USDA FoodData Central (SR Legacy)",
+  "source_url": "https://fdc.nal.usda.gov/",
+  "basis_grams": 100,
+  "note": "Values per 100 g edible portion. User inputs actual portion weight in grams.",
+  "items": {
+    "apple": {
+      "fdc_id": 171688,
+      "usda_description": "Apples, raw, with skin",
+      "per_100g": {
+        "kcal": 52.0,
+        "protein_g": 0.26,
+        "fat_g": 0.17,
+        "carbs_g": 13.8,
+        "fiber_g": 2.4
+      },
+      "average_fruit_grams": 182
+    },
+    "banana": {
+      "fdc_id": 173944,
+      "usda_description": "Bananas, raw",
+      "per_100g": {
+        "kcal": 89.0,
+        "protein_g": 1.09,
+        "fat_g": 0.33,
+        "carbs_g": 22.8,
+        "fiber_g": 2.6
+      },
+      "average_fruit_grams": 118
+    },
+    "pear": {
+      "fdc_id": 169118,
+      "usda_description": "Pears, raw",
+      "per_100g": {
+        "kcal": 57.0,
+        "protein_g": 0.36,
+        "fat_g": 0.14,
+        "carbs_g": 15.2,
+        "fiber_g": 3.1
+      },
+      "average_fruit_grams": 178
+    },
+    "orange": {
+      "fdc_id": 169097,
+      "usda_description": "Oranges, raw, all commercial varieties",
+      "per_100g": {
+        "kcal": 47.0,
+        "protein_g": 0.94,
+        "fat_g": 0.12,
+        "carbs_g": 11.8,
+        "fiber_g": 2.4
+      },
+      "average_fruit_grams": 131
+    }
+  }
+}

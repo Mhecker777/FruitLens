@@ -1,0 +1,1 @@
+"""FruitLens CLI scripts package."""

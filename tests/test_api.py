@@ -1,0 +1,241 @@
+"""Integration tests for FruitLens FastAPI REST endpoints."""
+
+from __future__ import annotations
+
+import csv
+import io
+import json
+
+from fastapi.testclient import TestClient
+from PIL import Image
+
+from src.app.main import create_app
+from src.app.routes import get_scene_service
+from src.app.services import SceneService
+from src.core.config import ProjectPaths
+
+
+def _encode_image(
+    width: int,
+    height: int,
+    fmt: str = "JPEG",
+    color: tuple[int, ...] = (220, 60, 40),
+    exif_orientation: int | None = None,
+) -> bytes:
+    mode = "RGBA" if fmt == "PNG" and len(color) == 4 else "RGB"
+    img = Image.new(mode, (width, height), color)
+    buf = io.BytesIO()
+    if exif_orientation is not None:
+        exif = Image.Exif()
+        exif[0x0112] = exif_orientation  # Orientation tag
+        img.save(buf, format=fmt, exif=exif)
+    else:
+        img.save(buf, format=fmt)
+    return buf.getvalue()
+
+
+def test_health_and_nutrition_reference(api_client: TestClient) -> None:
+    root_resp = api_client.get("/")
+    assert root_resp.status_code == 200
+    assert "FruitLens" in root_resp.text
+    assert "http://" not in root_resp.text and "https://" not in root_resp.text
+
+    css_resp = api_client.get("/static/styles.css")
+    assert css_resp.status_code == 200
+    assert "--color-apple" in css_resp.text
+
+    js_resp = api_client.get("/static/app.js")
+    assert js_resp.status_code == 200
+    assert "FruitCanvasRenderer" in js_resp.text
+
+    health_resp = api_client.get("/api/health")
+    assert health_resp.status_code == 200
+    h = health_resp.json()
+    assert h["status"] == "ok"
+    assert h["model_name"] == "yolo26l"
+    assert h["saved_scenes_count"] == 0
+    assert h["detector_loaded"] is True
+    assert "contours_enabled" not in h
+
+    ref_resp = api_client.get("/api/nutrition/reference")
+    assert ref_resp.status_code == 200
+    ref = ref_resp.json()
+    assert ref["basis_grams"] == 100
+    assert ref["items"]["apple"]["fdc_id"] == 171688
+
+
+def test_rejects_invalid_uploads_with_400(api_client: TestClient) -> None:
+    # Plain text masquerading as JPEG
+    r1 = api_client.post(
+        "/api/analyze",
+        files={"file": ("not_an_image.jpg", b"hello world", "image/jpeg")},
+    )
+    assert r1.status_code == 400
+
+    # Empty file
+    r2 = api_client.post(
+        "/api/analyze",
+        files={"file": ("empty.jpg", b"", "image/jpeg")},
+    )
+    assert r2.status_code == 400
+
+    # Unsupported MIME type (PDF)
+    r3 = api_client.post(
+        "/api/analyze",
+        files={"file": ("doc.pdf", b"%PDF-1.4", "application/pdf")},
+    )
+    assert r3.status_code == 400
+
+    # Unsupported image format (GIF)
+    gif_buf = io.BytesIO()
+    Image.new("RGB", (64, 64), (200, 100, 50)).save(gif_buf, format="GIF")
+    r4 = api_client.post(
+        "/api/analyze",
+        files={"file": ("anim.gif", gif_buf.getvalue(), "image/gif")},
+    )
+    assert r4.status_code == 400
+
+
+def test_png_and_exif_transposed_jpeg_analyze(api_client: TestClient) -> None:
+    # PNG with RGBA alpha channel
+    png_bytes = _encode_image(140, 100, fmt="PNG", color=(250, 200, 30, 200))
+    r_png = api_client.post(
+        "/api/analyze",
+        files={"file": ("plate.png", png_bytes, "image/png")},
+    )
+    assert r_png.status_code == 200
+    data_png = r_png.json()
+    assert data_png["width"] == 140
+    assert data_png["height"] == 100
+    assert data_png["total_count"] == 2
+    assert "contour_xy" not in data_png["detections"][0]
+
+    # JPEG with EXIF Orientation=6 (90 deg CW -> 120x80 becomes 80x120)
+    exif_bytes = _encode_image(120, 80, fmt="JPEG", color=(200, 50, 50), exif_orientation=6)
+    r_exif = api_client.post(
+        "/api/analyze",
+        files={"file": ("rotated.jpg", exif_bytes, "image/jpeg")},
+    )
+    assert r_exif.status_code == 200
+    data_exif = r_exif.json()
+    assert data_exif["width"] == 80
+    assert data_exif["height"] == 120
+
+
+def test_full_lifecycle_analyze_save_list_detail_media_export_delete(
+    api_client: TestClient, temp_paths: ProjectPaths
+) -> None:
+    # 1. Analyze positive image
+    jpg_bytes = _encode_image(200, 150, fmt="JPEG", color=(210, 60, 40))
+    a1 = api_client.post(
+        "/api/analyze",
+        files={"file": ("фрукты_тарелка.jpg", jpg_bytes, "image/jpeg")},
+    )
+    assert a1.status_code == 200
+    analyze1 = a1.json()
+    assert analyze1["total_count"] == 2
+
+    # Preview tmp image is accessible
+    tmp_resp = api_client.get(analyze1["preview_url"])
+    assert tmp_resp.status_code == 200
+
+    # Negative portion weight must fail with 400
+    bad_save = api_client.post(
+        "/api/scenes",
+        json={"upload_id": analyze1["upload_id"], "note": "bad", "portion_grams": {"apple": -10}},
+    )
+    assert bad_save.status_code == 400
+
+    # 2. Save positive scene with portion_grams
+    s1 = api_client.post(
+        "/api/scenes",
+        json={
+            "upload_id": analyze1["upload_id"],
+            "note": "Яблоки и банан на кухне",
+            "portion_grams": {"apple": 100.0, "banana": 100.0},
+        },
+    )
+    assert s1.status_code == 201
+    scene1 = s1.json()
+    assert scene1["counts"] == {"apple": 1, "banana": 1, "pear": 0, "orange": 0}
+    assert scene1["total_kcal"] == 141.0  # 52.0 + 89.0
+    assert scene1["nutrition"]["total_mass_g"] == 200.0
+
+    # 3. Analyze & save an empty scene (0 objects)
+    black_bytes = _encode_image(160, 120, fmt="JPEG", color=(0, 0, 0))
+    a2 = api_client.post(
+        "/api/analyze",
+        files={"file": ("empty_table.jpg", black_bytes, "image/jpeg")},
+    )
+    assert a2.status_code == 200
+    analyze2 = a2.json()
+    assert analyze2["total_count"] == 0
+    assert analyze2["detections"] == []
+
+    s2 = api_client.post(
+        "/api/scenes",
+        json={"upload_id": analyze2["upload_id"], "note": "Пустой стол", "portion_grams": {}},
+    )
+    assert s2.status_code == 201
+    scene2 = s2.json()
+    assert scene2["total_count"] == 0
+    assert scene2["total_kcal"] == 0.0
+
+    # 4. List & filter
+    list_all = api_client.get("/api/scenes")
+    assert list_all.status_code == 200
+    assert list_all.json()["total"] == 2
+
+    list_empty = api_client.get("/api/scenes?fruit=empty")
+    assert list_empty.status_code == 200
+    assert list_empty.json()["total"] == 1
+    assert list_empty.json()["items"][0]["id"] == scene2["id"]
+
+    list_apple = api_client.get("/api/scenes?fruit=apple&q=кухне")
+    assert list_apple.status_code == 200
+    assert list_apple.json()["total"] == 1
+    assert list_apple.json()["items"][0]["id"] == scene1["id"]
+
+    # 5. Detail + Media 200
+    detail = api_client.get(f"/api/scenes/{scene1['id']}")
+    assert detail.status_code == 200
+    assert detail.json()["id"] == scene1["id"]
+
+    media = api_client.get(scene1["image_url"])
+    assert media.status_code == 200
+    assert media.headers["content-type"].startswith("image/jpeg")
+
+    # 6. Export selected CSV (utf-8-sig with Cyrillic) & full JSON
+    exp_csv = api_client.get(f"/api/export?format=csv&ids={scene1['id']}")
+    assert exp_csv.status_code == 200
+    assert "attachment;" in exp_csv.headers["content-disposition"]
+    assert exp_csv.content.startswith(b"\xef\xbb\xbf")
+    csv_rows = list(csv.DictReader(io.StringIO(exp_csv.content.decode("utf-8-sig"))))
+    assert len(csv_rows) == 1
+    assert csv_rows[0]["scene_id"] == scene1["id"]
+    assert csv_rows[0]["note"] == "Яблоки и банан на кухне"
+    assert csv_rows[0]["total_kcal"] == "141.0"
+
+    exp_json = api_client.get("/api/export?format=json")
+    assert exp_json.status_code == 200
+    payload_json = json.loads(exp_json.content.decode("utf-8"))
+    assert payload_json["app_name"] == "FruitLens"
+    assert payload_json["records_count"] == 2
+
+    # 7. Delete scene1 and verify SQLite + image file removed
+    saved_file = temp_paths.storage_images_dir / f"{scene1['id']}.jpg"
+    assert saved_file.exists()
+    del_resp = api_client.delete(f"/api/scenes/{scene1['id']}")
+    assert del_resp.status_code == 204
+    assert not saved_file.exists()
+    assert api_client.get(f"/api/scenes/{scene1['id']}").status_code == 404
+
+
+def test_dependency_override_supported(temp_paths: ProjectPaths, fake_detector) -> None:
+    app = create_app(paths=temp_paths, detector=fake_detector)
+    with TestClient(app) as client:
+        custom_service: SceneService = app.state.scene_service
+        app.dependency_overrides[get_scene_service] = lambda: custom_service
+        resp = client.get("/api/health")
+        assert resp.status_code == 200
+        app.dependency_overrides.clear()

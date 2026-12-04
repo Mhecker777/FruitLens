@@ -1,0 +1,12 @@
+model:
+  architecture: "yolo26l"
+  weights_path: "weights/best.pt"
+  weights_sha256: ""
+  weights_url: ""
+  task: "detect"
+inference:
+  imgsz: 640
+  conf_threshold: 0.40
+  iou_threshold: 0.50
+  max_det: 150
+  device: "auto"
