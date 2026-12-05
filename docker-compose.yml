@@ -1,0 +1,13 @@
+services:
+  fruitlens:
+    build: .
+    container_name: fruitlens-app
+    ports:
+      - "8000:8000"
+    environment:
+      - MPLBACKEND=Agg
+    volumes:
+      - ./storage:/app/storage
+      - ./weights:/app/weights
+      - ./configs:/app/configs
+    restart: unless-stopped

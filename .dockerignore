@@ -1,0 +1,14 @@
+.git/
+.venv/
+.venv-label/
+data/
+storage/
+runs/
+artifacts/
+reports/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.ruff_cache/
+.DS_Store
+yolo*.pt

@@ -21,7 +21,7 @@ from scripts._common import (  # noqa: E402
     write_yolo_bbox_file,
     xyxy_to_yolo,
 )
-from src.core.constants import CLASS_TO_YOLO_ID, YOLO_ID_TO_CLASS  # noqa: E402
+from src.core.constants import CLASS_NAMES, CLASS_TO_YOLO_ID, YOLO_ID_TO_CLASS  # noqa: E402
 
 OIV7_TARGET_NAMES: dict[str, int] = {
     "apple": CLASS_TO_YOLO_ID["apple"],
@@ -57,6 +57,9 @@ def prelabel_own(
     all_images = _collect_images(input_dir)
     if not all_images:
         raise RuntimeError(f"No images found in {input_dir}")
+
+    # Write classes.txt so AnyLabeling / X-AnyLabeling restricts labels to our 4 classes
+    (input_dir / "classes.txt").write_text("\n".join(CLASS_NAMES) + "\n", encoding="utf-8")
 
     neg_images: list[Path] = []
     pos_images: list[Path] = []

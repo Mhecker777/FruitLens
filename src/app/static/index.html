@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>FruitLens — Визуальный учёт фруктов и КБЖУ</title>
-  <link rel="stylesheet" href="/static/styles.css?v=3" />
+  <link rel="stylesheet" href="/static/styles.css?v=4" />
 </head>
 <body>
   <header class="app-header">
@@ -47,6 +47,13 @@
           <span id="history-count-badge" class="count-pill">0</span>
         </button>
       </nav>
+
+      <div class="header-right">
+        <div id="mode-switch" class="mode-switch" role="group" aria-label="Сценарий использования">
+          <button type="button" class="mode-btn active" data-mode="diary">Дневник (ЗОЖ)</button>
+          <button type="button" class="mode-btn" data-mode="retail">Витрина (Магазин)</button>
+        </div>
+      </div>
     </div>
   </header>
 
@@ -211,8 +218,8 @@
             </details>
           </div>
 
-          <!-- USDA KBJU Nutrition Card -->
-          <div class="card">
+          <!-- USDA KBJU Nutrition Card (Diary Mode) -->
+          <div id="diary-kbju-card" class="card">
             <div class="card-header">
               <div class="card-title-row">
                 <h2>КБЖУ и витамины</h2>
@@ -236,6 +243,10 @@
                 Сбросить к среднему
               </button>
             </div>
+
+            <p id="usda-source-visible" class="usda-source-visible">
+              Источник: USDA FoodData Central (SR Legacy) · База расчёта: на 100 г · Массу порции (г) можно ввести вручную
+            </p>
 
             <div id="nutrition-quick-bar" class="nutrition-quick-bar">
               <span class="caliber-label">Размер плодов</span>
@@ -309,6 +320,72 @@
                   <span id="macro-bar-c" class="macro-seg macro-c" style="width: 0%"></span>
                 </div>
               </div>
+            </div>
+          </div>
+
+          <!-- Retail Shelf Audit Card (Store Mode) -->
+          <div id="retail-audit-card" class="card hidden">
+            <div class="card-header">
+              <div>
+                <h2>Аудит витрины по зонам</h2>
+                <p class="retail-subtitle">1 камера на весь стеллаж — свои полки и контроль пересортицы</p>
+              </div>
+              <span id="retail-overall-badge" class="metric-chip muted">Ожидает фото</span>
+            </div>
+
+            <div class="retail-controls">
+              <div class="retail-control-group">
+                <span class="retail-label">Шаблон или ручные полки</span>
+                <div id="retail-layout-switch" class="caliber-switch" role="group" aria-label="Сетка полок">
+                  <button type="button" class="retail-layout-btn active" data-layout="2_rows">2 полки</button>
+                  <button type="button" class="retail-layout-btn" data-layout="3_rows">3 полки</button>
+                  <button type="button" class="retail-layout-btn" data-layout="grid_2x2">Сетка 2×2</button>
+                  <button type="button" class="retail-layout-btn" data-layout="full">Весь кадр</button>
+                </div>
+              </div>
+
+              <label class="retail-norm-wrap" for="retail-norm-input">
+                <span class="retail-label">Норма (по умолч.)</span>
+                <input
+                  id="retail-norm-input"
+                  type="number"
+                  class="mass-input retail-norm-input"
+                  min="1"
+                  max="500"
+                  step="1"
+                  value="10"
+                />
+              </label>
+            </div>
+
+            <div class="retail-manual-toolbar">
+              <button id="btn-retail-draw-zone" type="button" class="btn btn-primary btn-sm retail-draw-btn" disabled>
+                + Нарисовать полку
+              </button>
+              <button id="btn-retail-clear-zones" type="button" class="btn btn-secondary btn-sm">
+                Очистить зоны
+              </button>
+            </div>
+
+            <div id="retail-draw-hint" class="retail-draw-hint hidden">
+              Зажмите мышь и выделите квадрат полки прямо на фото. Нажмите Esc для выхода.
+            </div>
+
+            <div id="retail-misplaced-banner" class="retail-misplaced-banner hidden"></div>
+
+            <div id="retail-zones-list" class="retail-zones-list">
+              <p class="muted-placeholder">
+                Загрузите фото витрины, чтобы разметить полки вручную и проверить правильность выкладки.
+              </p>
+            </div>
+
+            <div class="retail-actions">
+              <button id="btn-retail-to-note" type="button" class="btn btn-secondary btn-sm" disabled>
+                Заполнить заявку в заметку
+              </button>
+              <button id="btn-retail-copy" type="button" class="btn btn-secondary btn-sm" disabled>
+                Скопировать отчёт полок
+              </button>
             </div>
           </div>
 
@@ -539,6 +616,6 @@
 
   <div id="toast-container" class="toast-container" aria-live="polite"></div>
 
-  <script src="/static/app.js?v=3"></script>
+  <script src="/static/app.js?v=4"></script>
 </body>
 </html>

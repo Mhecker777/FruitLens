@@ -1,0 +1,51 @@
+{
+  "split_seed": 3,
+  "pdf_minimums_passed": true,
+  "pdf_minimum_failures": [],
+  "scene_overlap": 0,
+  "dhash_cross_split_collisions": 0,
+  "total": {
+    "images": 413,
+    "positives": 285,
+    "negatives": 128,
+    "scenes": 8,
+    "class_instances": {
+      "apple": 785,
+      "banana": 177,
+      "pear": 112,
+      "orange": 63
+    }
+  },
+  "own_train": {
+    "images": 248,
+    "positives": 153,
+    "negatives": 95,
+    "scenes": 6,
+    "class_instances": {
+      "apple": 679,
+      "banana": 115,
+      "pear": 68,
+      "orange": 48
+    }
+  },
+  "own_val": {
+    "images": 165,
+    "positives": 132,
+    "negatives": 33,
+    "scenes": 2,
+    "class_instances": {
+      "apple": 106,
+      "banana": 62,
+      "pear": 44,
+      "orange": 15
+    }
+  },
+  "audit_collages": {
+    "own_train": [
+      "own_train_collage_01.jpg"
+    ],
+    "own_val": [
+      "own_val_collage_01.jpg"
+    ]
+  }
+}

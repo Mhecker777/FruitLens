@@ -77,24 +77,40 @@ class FruitCanvasRenderer {
     this.layerMode = "boxes_labels";
     this.highlightedIndex = -1;
     this.highlightedClass = null;
+    this.overlayZones = [];
+    this.misplacedDetections = {};
+    this.highlightedZoneId = null;
+    this.zoneDrawEnabled = false;
+    this.onZoneDrawn = null;
+    this.dragStart = null;
+    this.dragCurrent = null;
+    this.drawW = 0;
+    this.drawH = 0;
     this.scale = 1;
     this.offsetX = 0;
     this.offsetY = 0;
 
-    this.canvas.addEventListener("mousemove", (ev) => this._handlePointerMove(ev));
+    this.canvas.addEventListener("mousedown", (ev) => this._handleMouseDown(ev));
+    this.canvas.addEventListener("mousemove", (ev) => {
+      if (!this.dragStart) this._handlePointerMove(ev);
+    });
     this.canvas.addEventListener("mouseleave", () => {
-      if (this.highlightedIndex !== -1) {
+      if (!this.dragStart && this.highlightedIndex !== -1) {
         this.highlightedIndex = -1;
         this.render();
         this.onHoverIndexChange(-1);
       }
     });
+    window.addEventListener("mousemove", (ev) => this._handleDragMove(ev));
+    window.addEventListener("mouseup", (ev) => this._handleDragEnd(ev));
   }
 
   load(imageUrl, detections) {
     this.detections = detections || [];
     this.highlightedIndex = -1;
     this.highlightedClass = null;
+    this.dragStart = null;
+    this.dragCurrent = null;
     return new Promise((resolve, reject) => {
       const img = new Image();
       img.onload = () => {
@@ -134,8 +150,87 @@ class FruitCanvasRenderer {
     }
   }
 
+  setOverlayZones(zones, misplacedMap = {}) {
+    this.overlayZones = Array.isArray(zones) ? zones : [];
+    this.misplacedDetections = misplacedMap && typeof misplacedMap === "object" ? misplacedMap : {};
+    this.render();
+  }
+
+  setHighlightedZoneId(zoneId) {
+    const next = zoneId || null;
+    if (this.highlightedZoneId !== next) {
+      this.highlightedZoneId = next;
+      this.render();
+    }
+  }
+
+  setZoneDrawMode(enabled, onZoneDrawn = null) {
+    this.zoneDrawEnabled = Boolean(enabled);
+    this.onZoneDrawn = typeof onZoneDrawn === "function" ? onZoneDrawn : null;
+    this.dragStart = null;
+    this.dragCurrent = null;
+    this.canvas.classList.toggle("drawing-zone", this.zoneDrawEnabled);
+    if (this.zoneDrawEnabled && this.highlightedIndex !== -1) {
+      this.highlightedIndex = -1;
+      this.onHoverIndexChange(-1);
+    }
+    this.render();
+  }
+
+  _getNormalizedPoint(ev) {
+    const rect = this.canvas.getBoundingClientRect();
+    const w = Math.max(1, rect.width);
+    const h = Math.max(1, rect.height);
+    return {
+      rx: Math.max(0, Math.min(1, (ev.clientX - rect.left) / w)),
+      ry: Math.max(0, Math.min(1, (ev.clientY - rect.top) / h)),
+    };
+  }
+
+  _handleMouseDown(ev) {
+    if (!this.zoneDrawEnabled || !this.image || ev.button !== 0) return;
+    ev.preventDefault();
+    const pt = this._getNormalizedPoint(ev);
+    this.dragStart = pt;
+    this.dragCurrent = pt;
+    this.render();
+  }
+
+  _handleDragMove(ev) {
+    if (!this.dragStart) return;
+    this.dragCurrent = this._getNormalizedPoint(ev);
+    this.render();
+  }
+
+  _handleDragEnd(ev) {
+    if (!this.dragStart) return;
+    const endPt = this._getNormalizedPoint(ev);
+    const startPt = this.dragStart;
+    this.dragStart = null;
+    this.dragCurrent = null;
+
+    const rx1 = Math.min(startPt.rx, endPt.rx);
+    const ry1 = Math.min(startPt.ry, endPt.ry);
+    const rx2 = Math.max(startPt.rx, endPt.rx);
+    const ry2 = Math.max(startPt.ry, endPt.ry);
+
+    const pxW = (rx2 - rx1) * Math.max(1, this.drawW);
+    const pxH = (ry2 - ry1) * Math.max(1, this.drawH);
+    this.render();
+
+    if (pxW < 18 || pxH < 18) {
+      showToast("Потяните курсором по фото, чтобы задать размер полки", "info");
+      return;
+    }
+    if (this.onZoneDrawn) {
+      this.onZoneDrawn({ rx1, ry1, rx2, ry2 });
+    }
+  }
+
   _handlePointerMove(ev) {
-    if (!this.image || this.layerMode === "original" || !this.detections.length) return;
+    if (!this.image || this.layerMode === "original" || !this.detections.length || this.zoneDrawEnabled) {
+      return;
+    }
     const rect = this.canvas.getBoundingClientRect();
     const px = ev.clientX - rect.left;
     const py = ev.clientY - rect.top;
@@ -179,6 +274,8 @@ class FruitCanvasRenderer {
     this.canvas.height = Math.round(drawH * dpr);
 
     this.scale = scale;
+    this.drawW = drawW;
+    this.drawH = drawH;
     this.offsetX = 0;
     this.offsetY = 0;
 
@@ -187,85 +284,209 @@ class FruitCanvasRenderer {
     ctx.clearRect(0, 0, drawW, drawH);
     ctx.drawImage(this.image, 0, 0, drawW, drawH);
 
-    if (this.layerMode === "original" || !this.detections.length) return;
+    if (this.layerMode === "original") return;
 
-    const hasIndexFocus = this.highlightedIndex >= 0;
-    const hasClassFocus = Boolean(this.highlightedClass);
-    const hasFocus = hasIndexFocus || hasClassFocus;
-    const classTotals = {};
-    this.detections.forEach((d) => {
-      classTotals[d.class_name] = (classTotals[d.class_name] || 0) + 1;
-    });
-    const classRunning = {};
-    const showIndexBadges = this.detections.length > 1;
+    const getZoneColor = (zone) => {
+      if (zone.misplacedCount > 0 && zone.status === "ok") return "#F59E0B";
+      if (zone.status === "ok") return "#22C55E";
+      if (zone.status === "warn") return "#F59E0B";
+      return "#EF4444";
+    };
 
-    this.detections.forEach((det, idx) => {
-      classRunning[det.class_name] = (classRunning[det.class_name] || 0) + 1;
-      const clsOrdinal = classRunning[det.class_name];
-      const [rx1, ry1, rx2, ry2] = det.bbox_xyxy;
-      const x1 = rx1 * scale;
-      const y1 = ry1 * scale;
-      const w = (rx2 - rx1) * scale;
-      const h = (ry2 - ry1) * scale;
-      const color = CLASS_COLORS[det.class_name] || "#2563EB";
-      const isFocused = hasIndexFocus
-        ? idx === this.highlightedIndex
-        : hasClassFocus && det.class_name === this.highlightedClass;
+    if (this.overlayZones.length) {
+      this.overlayZones.forEach((zone) => {
+        const zx1 = zone.rx1 * drawW;
+        const zy1 = zone.ry1 * drawH;
+        const zw = (zone.rx2 - zone.rx1) * drawW;
+        const zh = (zone.ry2 - zone.ry1) * drawH;
+        const zoneColor = getZoneColor(zone);
+        const isZoneHighlighted = this.highlightedZoneId && zone.id === this.highlightedZoneId;
+
+        ctx.save();
+        if (isZoneHighlighted) {
+          ctx.fillStyle = `${zoneColor}22`;
+          ctx.fillRect(zx1 + 2, zy1 + 2, Math.max(1, zw - 4), Math.max(1, zh - 4));
+        }
+        ctx.strokeStyle = zoneColor;
+        ctx.lineWidth = isZoneHighlighted ? 3.2 : 2;
+        ctx.setLineDash(isZoneHighlighted ? [] : [7, 5]);
+        ctx.strokeRect(zx1 + 2, zy1 + 2, Math.max(1, zw - 4), Math.max(1, zh - 4));
+        ctx.setLineDash([]);
+        ctx.restore();
+      });
+    }
+
+    if (this.detections.length) {
+      const hasIndexFocus = this.highlightedIndex >= 0;
+      const hasClassFocus = Boolean(this.highlightedClass);
+      const hasFocus = hasIndexFocus || hasClassFocus;
+      const classRunning = {};
+      const showIndexBadges = this.detections.length > 1;
+
+      this.detections.forEach((det, idx) => {
+        classRunning[det.class_name] = (classRunning[det.class_name] || 0) + 1;
+        const clsOrdinal = classRunning[det.class_name];
+        const [rx1, ry1, rx2, ry2] = det.bbox_xyxy;
+        const x1 = rx1 * scale;
+        const y1 = ry1 * scale;
+        const w = (rx2 - rx1) * scale;
+        const h = (ry2 - ry1) * scale;
+        const color = CLASS_COLORS[det.class_name] || "#2563EB";
+        const isFocused = hasIndexFocus
+          ? idx === this.highlightedIndex
+          : hasClassFocus && det.class_name === this.highlightedClass;
+        const misplacedInfo =
+          this.overlayZones.length > 0 ? this.misplacedDetections[idx] || null : null;
+
+        ctx.save();
+        ctx.globalAlpha = hasFocus && !isFocused ? 0.25 : 1.0;
+
+        if (misplacedInfo) {
+          ctx.fillStyle = "rgba(239, 68, 68, 0.16)";
+          ctx.fillRect(x1, y1, w, h);
+          ctx.lineWidth = 2.6;
+          ctx.strokeStyle = "#EF4444";
+          ctx.setLineDash([5, 3]);
+          ctx.strokeRect(
+            Math.max(1, x1 - 3),
+            Math.max(1, y1 - 3),
+            Math.max(2, w + 6),
+            Math.max(2, h + 6)
+          );
+          ctx.setLineDash([]);
+        }
+
+        // Dark outer stroke + class-colored bounding box
+        ctx.lineWidth = isFocused ? 5 : 3.5;
+        ctx.strokeStyle = "#0F172A";
+        ctx.strokeRect(x1, y1, w, h);
+
+        ctx.lineWidth = isFocused ? 3.2 : 2.2;
+        ctx.strokeStyle = color;
+        ctx.strokeRect(x1, y1, w, h);
+
+        if (isFocused) {
+          ctx.fillStyle = `${color}28`;
+          ctx.fillRect(x1, y1, w, h);
+        }
+
+        if (this.layerMode === "boxes_labels") {
+          const displayName = getClassDisplayName(det.class_name, this.useRussianLabels);
+          const showOrdinal = this.alwaysShowIndexInLabels || showIndexBadges;
+          const baseLabel = showOrdinal ? `${displayName} #${clsOrdinal}` : displayName;
+          const pct = Math.round(det.confidence * 100);
+          const label = this.showConfidence ? `${baseLabel} · ${pct}%` : baseLabel;
+          ctx.font = "600 12px -apple-system, BlinkMacSystemFont, Segoe UI, sans-serif";
+          const padX = 8;
+          const boxH = 21;
+          const textW = ctx.measureText(label).width;
+          const pillW = textW + padX * 2;
+          const pillX = Math.max(0, Math.min(drawW - pillW, x1));
+          const pillY = y1 >= boxH + 4 ? y1 - boxH - 3 : y1 + 3;
+
+          ctx.fillStyle = color;
+          fillRoundedRect(ctx, pillX, pillY, pillW, boxH, 6);
+          ctx.fillStyle = "#FFFFFF";
+          ctx.textBaseline = "middle";
+          ctx.fillText(label, pillX + padX, pillY + boxH / 2 + 0.5);
+        } else if (this.layerMode === "boxes" && showIndexBadges) {
+          const tag = `#${clsOrdinal}`;
+          ctx.font = "700 11px -apple-system, BlinkMacSystemFont, Segoe UI, sans-serif";
+          const padX = 5;
+          const boxH = 17;
+          const textW = ctx.measureText(tag).width;
+          const pillW = textW + padX * 2;
+          const pillX = Math.max(0, Math.min(drawW - pillW, x1));
+          const pillY = Math.max(0, y1);
+          ctx.fillStyle = color;
+          fillRoundedRect(ctx, pillX, pillY, pillW, boxH, 5);
+          ctx.fillStyle = "#FFFFFF";
+          ctx.textBaseline = "middle";
+          ctx.fillText(tag, pillX + padX, pillY + boxH / 2 + 0.5);
+        }
+
+        if (misplacedInfo) {
+          const expectedRu = getClassDisplayName(misplacedInfo.expectedClass, true);
+          const misLabel = `⚠ Не там (нужно: ${expectedRu})`;
+          ctx.font = "700 11px -apple-system, BlinkMacSystemFont, Segoe UI, sans-serif";
+          const padX = 6;
+          const boxH = 19;
+          const textW = ctx.measureText(misLabel).width;
+          const pillW = textW + padX * 2;
+          const pillX = Math.max(0, Math.min(drawW - pillW, x1));
+          const pillY = y1 + h + boxH + 4 <= drawH ? y1 + h + 3 : Math.max(0, y1 + h - boxH - 3);
+
+          ctx.fillStyle = "#DC2626";
+          fillRoundedRect(ctx, pillX, pillY, pillW, boxH, 5);
+          ctx.fillStyle = "#FFFFFF";
+          ctx.textBaseline = "middle";
+          ctx.fillText(misLabel, pillX + padX, pillY + boxH / 2 + 0.5);
+        }
+
+        ctx.restore();
+      });
+    }
+
+    if (this.overlayZones.length) {
+      this.overlayZones.forEach((zone) => {
+        const zx1 = zone.rx1 * drawW;
+        const zy1 = zone.ry1 * drawH;
+        const zoneColor = getZoneColor(zone);
+        const targetTag =
+          zone.targetClass && zone.targetClass !== "any"
+            ? ` [${getClassDisplayName(zone.targetClass, true)}]`
+            : "";
+        const misTag = zone.misplacedCount > 0 ? ` · ⚠ ${zone.misplacedCount} не там` : "";
+        const zLabel = `${zone.name}${targetTag} · ${zone.count}/${zone.norm} (${zone.pct}%)${misTag}`;
+
+        ctx.save();
+        ctx.font = "700 12px -apple-system, BlinkMacSystemFont, Segoe UI, sans-serif";
+        const tw = ctx.measureText(zLabel).width;
+        const pillW = tw + 16;
+        const pillH = 22;
+        const px = Math.max(4, Math.min(drawW - pillW - 4, zx1 + 8));
+        const py = Math.max(4, Math.min(drawH - pillH - 4, zy1 + 8));
+
+        ctx.fillStyle = "rgba(15, 23, 42, 0.88)";
+        fillRoundedRect(ctx, px, py, pillW, pillH, 6);
+        ctx.fillStyle = zoneColor;
+        fillRoundedRect(ctx, px, py, 5, pillH, 2);
+        ctx.fillStyle = "#FFFFFF";
+        ctx.textBaseline = "middle";
+        ctx.fillText(zLabel, px + 10, py + pillH / 2 + 0.5);
+        ctx.restore();
+      });
+    }
+
+    if (this.dragStart && this.dragCurrent) {
+      const rx1 = Math.min(this.dragStart.rx, this.dragCurrent.rx) * drawW;
+      const ry1 = Math.min(this.dragStart.ry, this.dragCurrent.ry) * drawH;
+      const rx2 = Math.max(this.dragStart.rx, this.dragCurrent.rx) * drawW;
+      const ry2 = Math.max(this.dragStart.ry, this.dragCurrent.ry) * drawH;
+      const rw = Math.max(1, rx2 - rx1);
+      const rh = Math.max(1, ry2 - ry1);
 
       ctx.save();
-      ctx.globalAlpha = hasFocus && !isFocused ? 0.25 : 1.0;
+      ctx.fillStyle = "rgba(37, 99, 235, 0.16)";
+      ctx.fillRect(rx1, ry1, rw, rh);
+      ctx.strokeStyle = "#2563EB";
+      ctx.lineWidth = 2.5;
+      ctx.setLineDash([6, 4]);
+      ctx.strokeRect(rx1, ry1, rw, rh);
+      ctx.setLineDash([]);
 
-      // Dark outer stroke + class-colored bounding box
-      ctx.lineWidth = isFocused ? 5 : 3.5;
-      ctx.strokeStyle = "#0F172A";
-      ctx.strokeRect(x1, y1, w, h);
-
-      ctx.lineWidth = isFocused ? 3.2 : 2.2;
-      ctx.strokeStyle = color;
-      ctx.strokeRect(x1, y1, w, h);
-
-      if (isFocused) {
-        ctx.fillStyle = `${color}28`;
-        ctx.fillRect(x1, y1, w, h);
-      }
-
-      if (this.layerMode === "boxes_labels") {
-        const displayName = getClassDisplayName(det.class_name, this.useRussianLabels);
-        const showOrdinal = this.alwaysShowIndexInLabels || showIndexBadges;
-        const baseLabel = showOrdinal ? `${displayName} #${clsOrdinal}` : displayName;
-        const pct = Math.round(det.confidence * 100);
-        const label = this.showConfidence ? `${baseLabel} · ${pct}%` : baseLabel;
-        ctx.font = "600 12px -apple-system, BlinkMacSystemFont, Segoe UI, sans-serif";
-        const padX = 8;
-        const boxH = 21;
-        const textW = ctx.measureText(label).width;
-        const pillW = textW + padX * 2;
-        const pillX = Math.max(0, Math.min(drawW - pillW, x1));
-        const pillY = y1 >= boxH + 4 ? y1 - boxH - 3 : y1 + 3;
-
-        ctx.fillStyle = color;
-        fillRoundedRect(ctx, pillX, pillY, pillW, boxH, 6);
-        ctx.fillStyle = "#FFFFFF";
-        ctx.textBaseline = "middle";
-        ctx.fillText(label, pillX + padX, pillY + boxH / 2 + 0.5);
-      } else if (this.layerMode === "boxes" && showIndexBadges) {
-        const tag = `#${clsOrdinal}`;
-        ctx.font = "700 11px -apple-system, BlinkMacSystemFont, Segoe UI, sans-serif";
-        const padX = 5;
-        const boxH = 17;
-        const textW = ctx.measureText(tag).width;
-        const pillW = textW + padX * 2;
-        const pillX = Math.max(0, Math.min(drawW - pillW, x1));
-        const pillY = Math.max(0, y1);
-        ctx.fillStyle = color;
-        fillRoundedRect(ctx, pillX, pillY, pillW, boxH, 5);
-        ctx.fillStyle = "#FFFFFF";
-        ctx.textBaseline = "middle";
-        ctx.fillText(tag, pillX + padX, pillY + boxH / 2 + 0.5);
-      }
-
+      const hint = "Новая полка";
+      ctx.font = "700 11px -apple-system, BlinkMacSystemFont, Segoe UI, sans-serif";
+      const pillW = ctx.measureText(hint).width + 14;
+      const pillX = Math.max(4, Math.min(drawW - pillW - 4, rx1 + 6));
+      const pillY = Math.max(4, Math.min(drawH - 24, ry1 + 6));
+      ctx.fillStyle = "#2563EB";
+      fillRoundedRect(ctx, pillX, pillY, pillW, 20, 5);
+      ctx.fillStyle = "#FFFFFF";
+      ctx.textBaseline = "middle";
+      ctx.fillText(hint, pillX + 7, pillY + 10.5);
       ctx.restore();
-    });
+    }
   }
 }
 
@@ -273,6 +494,13 @@ class FruitCanvasRenderer {
 const state = {
   nutritionRef: null,
   currentAnalyze: null,
+  productMode: "diary",
+  retailLayout: "2_rows",
+  retailNorm: 10,
+  retailZoneSpecs: [],
+  retailZones: [],
+  retailMisplaced: {},
+  isDrawingRetailZone: false,
   portionGrams: {},
   detectedCalibers: {},
   manuallyEditedClasses: new Set(),
@@ -336,8 +564,14 @@ async function loadNutritionReference() {
   const tooltipText = `Источник: USDA FoodData Central · База расчёта: ${state.nutritionRef.basis_grams} г`;
   const tooltipEl = document.getElementById("usda-tooltip");
   const infoBtn = document.getElementById("btn-usda-info");
+  const visibleEl = document.getElementById("usda-source-visible");
   if (tooltipEl) tooltipEl.textContent = tooltipText;
   if (infoBtn) infoBtn.title = tooltipText;
+  if (visibleEl) {
+    visibleEl.textContent =
+      `Источник: ${state.nutritionRef.source} · База расчёта: на ${state.nutritionRef.basis_grams} г · ` +
+      "Массу порции (г) можно ввести или скорректировать вручную";
+  }
 }
 
 function highlightListRow(listEl, idx, activeClass = null) {
@@ -701,6 +935,26 @@ function applyClassFilter(clsName) {
   highlightListRow(document.getElementById("detections-list"), -1, next);
 }
 
+async function copyTextToClipboard(text, successMsg, errorMsg) {
+  try {
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      await navigator.clipboard.writeText(text);
+    } else {
+      const ta = document.createElement("textarea");
+      ta.value = text;
+      ta.style.position = "fixed";
+      ta.style.opacity = "0";
+      document.body.appendChild(ta);
+      ta.select();
+      document.execCommand("copy");
+      ta.remove();
+    }
+    showToast(successMsg, "success");
+  } catch {
+    showToast(errorMsg, "error");
+  }
+}
+
 async function copyNutritionSummary() {
   if (!state.currentAnalyze || !state.nutritionRef) return;
   const calc = computeNutritionClient(state.portionGrams);
@@ -715,24 +969,435 @@ async function copyNutritionSummary() {
     `Итого: ${calc.total_mass_g} г | ${calc.total_kcal.toFixed(1)} ккал | Б: ${calc.total_protein_g.toFixed(1)} г | Ж: ${calc.total_fat_g.toFixed(1)} г | У: ${calc.total_carbs_g.toFixed(1)} г | Клетчатка: ${calc.total_fiber_g.toFixed(1)} г | Витамин C: ${Math.round(calc.total_vitamin_c_mg)} мг | Калий: ${Math.round(calc.total_potassium_mg)} мг`,
     `Источник: ${state.nutritionRef.source} (база: на ${state.nutritionRef.basis_grams} г)`,
   ];
-  const text = lines.join("\n");
+  await copyTextToClipboard(
+    lines.join("\n"),
+    "Сводка КБЖУ скопирована в буфер обмена",
+    "Не удалось скопировать сводку"
+  );
+}
 
-  try {
-    if (navigator.clipboard && navigator.clipboard.writeText) {
-      await navigator.clipboard.writeText(text);
-    } else {
-      const ta = document.createElement("textarea");
-      ta.value = text;
-      ta.style.position = "fixed";
-      ta.style.opacity = "0";
-      document.body.appendChild(ta);
-      ta.select();
-      document.execCommand("copy");
-      ta.remove();
+let _customZoneSeq = 1;
+
+function nextCustomZoneId() {
+  _customZoneSeq += 1;
+  return `cz_${Date.now().toString(36)}_${_customZoneSeq}`;
+}
+
+function getRetailZoneTemplates(layout, defaultNorm = 10) {
+  const safeNorm = Math.max(1, Math.round(Number(defaultNorm) || 10));
+  const mk = (id, name, rx1, ry1, rx2, ry2) => ({
+    id,
+    name,
+    rx1,
+    ry1,
+    rx2,
+    ry2,
+    targetClass: "any",
+    norm: safeNorm,
+  });
+
+  if (layout === "full") {
+    return [mk("z1", "Весь стеллаж", 0, 0, 1, 1)];
+  }
+  if (layout === "3_rows") {
+    return [
+      mk("z1", "Полка 1 (верх)", 0, 0, 1, 1 / 3),
+      mk("z2", "Полка 2 (центр)", 0, 1 / 3, 1, 2 / 3),
+      mk("z3", "Полка 3 (низ)", 0, 2 / 3, 1, 1),
+    ];
+  }
+  if (layout === "grid_2x2") {
+    return [
+      mk("z1", "Зона 1 (верх-лево)", 0, 0, 0.5, 0.5),
+      mk("z2", "Зона 2 (верх-право)", 0.5, 0, 1, 0.5),
+      mk("z3", "Зона 3 (низ-лево)", 0, 0.5, 0.5, 1),
+      mk("z4", "Зона 4 (низ-право)", 0.5, 0.5, 1, 1),
+    ];
+  }
+  if (layout === "custom") {
+    return [];
+  }
+  return [
+    mk("z1", "Полка 1 (верх)", 0, 0, 1, 0.5),
+    mk("z2", "Полка 2 (низ)", 0, 0.5, 1, 1),
+  ];
+}
+
+function isDetectionInZone(cx, cy, zone) {
+  const inX = cx >= zone.rx1 && (zone.rx2 >= 1 ? cx <= 1 : cx <= zone.rx2);
+  const inY = cy >= zone.ry1 && (zone.ry2 >= 1 ? cy <= 1 : cy <= zone.ry2);
+  return inX && inY;
+}
+
+function computeRetailZones(analyzeData, zoneSpecsOrLayout, norm) {
+  const specs = Array.isArray(zoneSpecsOrLayout)
+    ? zoneSpecsOrLayout
+    : getRetailZoneTemplates(zoneSpecsOrLayout, norm);
+  const imgW = Math.max(1, Number(analyzeData.width) || 1);
+  const imgH = Math.max(1, Number(analyzeData.height) || 1);
+  const fallbackNorm = Math.max(1, Math.round(Number(norm) || 10));
+  const detections = analyzeData.detections || [];
+
+  return specs.map((tpl) => {
+    const counts = { apple: 0, banana: 0, pear: 0, orange: 0 };
+    const misplacedCounts = { apple: 0, banana: 0, pear: 0, orange: 0 };
+    const targetClass = CLASS_NAMES.includes(tpl.targetClass) ? tpl.targetClass : "any";
+    const zoneNorm = Math.max(1, Math.round(Number(tpl.norm) || fallbackNorm));
+    let totalInZone = 0;
+    let misplacedCount = 0;
+
+    detections.forEach((det) => {
+      const [x1, y1, x2, y2] = det.bbox_xyxy;
+      const cx = (x1 + x2) * 0.5 / imgW;
+      const cy = (y1 + y2) * 0.5 / imgH;
+      if (isDetectionInZone(cx, cy, tpl)) {
+        totalInZone += 1;
+        if (det.class_name in counts) counts[det.class_name] += 1;
+        if (targetClass !== "any" && det.class_name !== targetClass) {
+          misplacedCount += 1;
+          if (det.class_name in misplacedCounts) misplacedCounts[det.class_name] += 1;
+        }
+      }
+    });
+
+    const targetCount = targetClass === "any" ? totalInZone : counts[targetClass] || 0;
+    const pct = Math.min(100, Math.round((targetCount / zoneNorm) * 100));
+    let status = "ok";
+    let statusText = "Норма";
+    if (pct < 35) {
+      status = "crit";
+      statusText = "Пополнить!";
+    } else if (pct < 70) {
+      status = "warn";
+      statusText = "Заканчивается";
     }
-    showToast("Сводка КБЖУ скопирована в буфер обмена", "success");
-  } catch {
-    showToast("Не удалось скопировать сводку", "error");
+
+    return {
+      ...tpl,
+      targetClass,
+      counts,
+      totalInZone,
+      count: targetCount,
+      misplacedCount,
+      misplacedCounts,
+      norm: zoneNorm,
+      pct,
+      status,
+      statusText,
+    };
+  });
+}
+
+function computeMisplacedDetections(analyzeData, evaluatedZones) {
+  const result = {};
+  if (!analyzeData || !evaluatedZones || !evaluatedZones.length) return result;
+  const imgW = Math.max(1, Number(analyzeData.width) || 1);
+  const imgH = Math.max(1, Number(analyzeData.height) || 1);
+  const typedZones = evaluatedZones
+    .filter((z) => z.targetClass && z.targetClass !== "any")
+    .slice()
+    .sort((a, b) => (a.rx2 - a.rx1) * (a.ry2 - a.ry1) - (b.rx2 - b.rx1) * (b.ry2 - b.ry1));
+
+  if (!typedZones.length) return result;
+
+  (analyzeData.detections || []).forEach((det, idx) => {
+    const [x1, y1, x2, y2] = det.bbox_xyxy;
+    const cx = (x1 + x2) * 0.5 / imgW;
+    const cy = (y1 + y2) * 0.5 / imgH;
+
+    for (const zone of typedZones) {
+      if (isDetectionInZone(cx, cy, zone)) {
+        if (det.class_name !== zone.targetClass) {
+          result[idx] = {
+            zoneId: zone.id,
+            zoneName: zone.name,
+            expectedClass: zone.targetClass,
+            actualClass: det.class_name,
+          };
+        }
+        break;
+      }
+    }
+  });
+  return result;
+}
+
+function formatMisplacedBreakdown(misplacedCounts) {
+  return CLASS_NAMES.filter((c) => (misplacedCounts[c] || 0) > 0)
+    .map((c) => `${getClassDisplayName(c, true)} ×${misplacedCounts[c]}`)
+    .join(", ");
+}
+
+function buildRetailReportText() {
+  if (!state.currentAnalyze || !state.retailZones.length) return "";
+  const lines = state.retailZones.map((z) => {
+    const targetSuffix =
+      z.targetClass && z.targetClass !== "any" ? ` [${getClassDisplayName(z.targetClass, true)}]` : "";
+    const breakdown = CLASS_NAMES.filter((c) => z.counts[c] > 0)
+      .map((c) => `${getClassDisplayName(c, true)} ${z.counts[c]}`)
+      .join(", ");
+    const misText =
+      z.misplacedCount > 0 ? `; ⚠ не там: ${formatMisplacedBreakdown(z.misplacedCounts)}` : "";
+    return `${z.name}${targetSuffix}: ${z.count}/${z.norm} (${z.pct}%, ${z.statusText}${breakdown ? ` — ${breakdown}` : ""}${misText})`;
+  });
+  return `[Витрина · ${state.currentAnalyze.original_filename}] ${lines.join("; ")}`;
+}
+
+function syncRetailHeaderAndCanvas() {
+  const badgeEl = document.getElementById("retail-overall-badge");
+  const misBannerEl = document.getElementById("retail-misplaced-banner");
+  const drawBtn = document.getElementById("btn-retail-draw-zone");
+  const clearBtn = document.getElementById("btn-retail-clear-zones");
+  const toNoteBtn = document.getElementById("btn-retail-to-note");
+  const copyBtn = document.getElementById("btn-retail-copy");
+
+  document.querySelectorAll(".retail-layout-btn").forEach((b) => {
+    b.classList.toggle("active", state.retailLayout !== "custom" && b.dataset.layout === state.retailLayout);
+  });
+
+  if (drawBtn) drawBtn.disabled = !state.currentAnalyze;
+  if (clearBtn) clearBtn.disabled = !state.retailZoneSpecs.length;
+
+  if (!state.currentAnalyze) {
+    state.retailZones = [];
+    state.retailMisplaced = {};
+    if (analyzeCanvas) analyzeCanvas.setOverlayZones([], {});
+    badgeEl.textContent = "Ожидает фото";
+    badgeEl.className = "metric-chip muted";
+    if (misBannerEl) misBannerEl.classList.add("hidden");
+    toNoteBtn.disabled = true;
+    copyBtn.disabled = true;
+    return false;
+  }
+
+  state.retailZones = computeRetailZones(
+    state.currentAnalyze,
+    state.retailZoneSpecs,
+    state.retailNorm
+  );
+  state.retailMisplaced = computeMisplacedDetections(state.currentAnalyze, state.retailZones);
+
+  if (analyzeCanvas) {
+    analyzeCanvas.setOverlayZones(
+      state.productMode === "retail" ? state.retailZones : [],
+      state.productMode === "retail" ? state.retailMisplaced : {}
+    );
+  }
+
+  const totalMisplaced = Object.keys(state.retailMisplaced).length;
+  const critCount = state.retailZones.filter((z) => z.status === "crit").length;
+
+  if (!state.retailZones.length) {
+    badgeEl.textContent = "Зоны не заданы";
+    badgeEl.className = "metric-chip muted";
+  } else {
+    const avgPct = Math.round(
+      state.retailZones.reduce((s, z) => s + z.pct, 0) / state.retailZones.length
+    );
+    if (totalMisplaced > 0 && critCount > 0) {
+      badgeEl.textContent = `Не там: ${totalMisplaced} · Дефицит: ${critCount}`;
+      badgeEl.className = "metric-chip alert";
+    } else if (totalMisplaced > 0) {
+      badgeEl.textContent = `Не на месте: ${totalMisplaced} шт.`;
+      badgeEl.className = "metric-chip alert";
+    } else if (critCount > 0) {
+      badgeEl.textContent = `Дефицит зон: ${critCount}`;
+      badgeEl.className = "metric-chip";
+    } else {
+      badgeEl.textContent = `Загрузка: ${avgPct}%`;
+      badgeEl.className = "metric-chip muted";
+    }
+  }
+
+  if (misBannerEl) {
+    if (totalMisplaced > 0) {
+      misBannerEl.textContent =
+        `⚠ Пересортица: ${totalMisplaced} плод(а) лежат не на своей полке (выделены красной рамкой на фото).`;
+      misBannerEl.classList.remove("hidden");
+    } else {
+      misBannerEl.classList.add("hidden");
+    }
+  }
+
+  toNoteBtn.disabled = !state.retailZones.length;
+  copyBtn.disabled = !state.retailZones.length;
+  return true;
+}
+
+function updateRetailZoneCardInPlace(idx) {
+  const z = state.retailZones[idx];
+  const card = document.querySelector(`.retail-zone-card[data-zone-idx="${idx}"]`);
+  if (!z || !card) return;
+  const statusEl = card.querySelector(".rz-status");
+  const fillEl = card.querySelector(".rz-fill");
+  const countEl = card.querySelector(".rz-fact-wrap");
+  if (statusEl) {
+    statusEl.className = `rz-status ${z.status}`;
+    statusEl.textContent = `${z.statusText} · ${z.pct}%`;
+  }
+  if (fillEl) {
+    fillEl.className = `rz-fill ${z.status}`;
+    fillEl.style.width = `${z.pct}%`;
+  }
+  if (countEl) {
+    const prefix =
+      z.targetClass !== "any" ? `По плану (${getClassDisplayName(z.targetClass, true)})` : "Факт";
+    countEl.innerHTML = `${escapeHtml(prefix)}: <strong>${z.count}</strong> / норма ${z.norm} шт.`;
+  }
+}
+
+function renderRetailAudit() {
+  const listEl = document.getElementById("retail-zones-list");
+  if (!syncRetailHeaderAndCanvas()) {
+    listEl.innerHTML =
+      '<p class="muted-placeholder">Загрузите фото витрины, чтобы разметить полки вручную и проверить правильность выкладки.</p>';
+    return;
+  }
+
+  if (!state.retailZones.length) {
+    listEl.innerHTML =
+      '<p class="muted-placeholder">Нет активных полок. Нажмите «+ Нарисовать полку» и выделите квадрат прямо на фото или выберите шаблон выше.</p>';
+    return;
+  }
+
+  listEl.innerHTML = state.retailZones
+    .map((z, idx) => {
+      const breakdown = CLASS_NAMES.filter((c) => z.counts[c] > 0)
+        .map((c) => `${getClassDisplayName(c, true)}: ${z.counts[c]}`)
+        .join(" · ");
+      const factPrefix =
+        z.targetClass !== "any" ? `По плану (${getClassDisplayName(z.targetClass, true)})` : "Факт";
+      const misText = z.misplacedCount > 0 ? formatMisplacedBreakdown(z.misplacedCounts) : "";
+      const optionHtml = [
+        { val: "any", label: "Любой фрукт" },
+        ...CLASS_NAMES.map((c) => ({ val: c, label: getClassDisplayName(c, true) })),
+      ]
+        .map(
+          (opt) =>
+            `<option value="${opt.val}"${z.targetClass === opt.val ? " selected" : ""}>${escapeHtml(opt.label)}</option>`
+        )
+        .join("");
+
+      return `
+        <div class="retail-zone-card${z.misplacedCount > 0 ? " has-misplaced" : ""}" data-zone-idx="${idx}" data-zone-id="${escapeHtml(z.id)}">
+          <div class="rz-head">
+            <input
+              type="text"
+              class="rz-name-input"
+              data-zone-idx="${idx}"
+              value="${escapeHtml(z.name)}"
+              maxlength="40"
+              aria-label="Название полки"
+            />
+            <div class="rz-head-right">
+              <span class="rz-status ${z.status}">${escapeHtml(z.statusText)} · ${z.pct}%</span>
+              <button type="button" class="rz-del-btn" data-zone-idx="${idx}" title="Удалить полку" aria-label="Удалить полку">×</button>
+            </div>
+          </div>
+
+          <div class="rz-config-row">
+            <label class="rz-target-wrap">
+              <span class="rz-cfg-label">Товар:</span>
+              <select class="rz-target-select" data-zone-idx="${idx}" aria-label="Целевой фрукт полки">
+                ${optionHtml}
+              </select>
+            </label>
+            <label class="rz-norm-inline">
+              <span class="rz-cfg-label">Норма:</span>
+              <input
+                type="number"
+                class="mass-input rz-norm-input"
+                data-zone-idx="${idx}"
+                min="1"
+                max="500"
+                step="1"
+                value="${z.norm}"
+                aria-label="Норма полки"
+              />
+            </label>
+          </div>
+
+          <div class="rz-track">
+            <div class="rz-fill ${z.status}" style="width: ${z.pct}%"></div>
+          </div>
+
+          <div class="rz-meta">
+            <span class="rz-fact-wrap">${escapeHtml(factPrefix)}: <strong>${z.count}</strong> / норма ${z.norm} шт.</span>
+            <span>${escapeHtml(breakdown || "Фруктов в зоне нет")}</span>
+          </div>
+
+          ${
+            z.misplacedCount > 0
+              ? `<div class="rz-misplaced-alert">⚠ Не на месте (${z.misplacedCount} шт.): ${escapeHtml(misText)}</div>`
+              : ""
+          }
+        </div>
+      `;
+    })
+    .join("");
+}
+
+function setRetailDrawMode(enabled) {
+  const next = Boolean(enabled) && Boolean(state.currentAnalyze) && state.productMode === "retail";
+  state.isDrawingRetailZone = next;
+  const drawBtn = document.getElementById("btn-retail-draw-zone");
+  const hintEl = document.getElementById("retail-draw-hint");
+  if (drawBtn) {
+    drawBtn.classList.toggle("active", next);
+    drawBtn.textContent = next ? "✓ Завершить рисование" : "+ Нарисовать полку";
+  }
+  if (hintEl) {
+    hintEl.classList.toggle("hidden", !next);
+  }
+  if (next && analyzeCanvas && analyzeCanvas.layerMode === "original") {
+    analyzeCanvas.setLayerMode("boxes_labels");
+    document.querySelectorAll(".seg-btn").forEach((btn) => {
+      btn.classList.toggle("active", btn.dataset.layer === "boxes_labels");
+    });
+  }
+  if (analyzeCanvas) {
+    analyzeCanvas.setZoneDrawMode(
+      next,
+      next
+        ? (rect) => {
+            if (state.retailLayout !== "custom") {
+              state.retailLayout = "custom";
+              state.retailZoneSpecs = [];
+            }
+            const idxNum = state.retailZoneSpecs.length + 1;
+            state.retailZoneSpecs.push({
+              id: nextCustomZoneId(),
+              name: `Полка ${idxNum}`,
+              rx1: rect.rx1,
+              ry1: rect.ry1,
+              rx2: rect.rx2,
+              ry2: rect.ry2,
+              targetClass: "any",
+              norm: Math.max(1, Math.round(Number(state.retailNorm) || 10)),
+            });
+            renderRetailAudit();
+            showToast(`Добавлена Полка ${idxNum} — можно выбрать её фрукт справа`, "success");
+          }
+        : null
+    );
+  }
+}
+
+function applyProductMode(mode) {
+  state.productMode = mode === "retail" ? "retail" : "diary";
+  if (state.productMode !== "retail") {
+    setRetailDrawMode(false);
+  }
+  document.querySelectorAll(".mode-btn").forEach((btn) => {
+    btn.classList.toggle("active", btn.dataset.mode === state.productMode);
+  });
+  document.getElementById("diary-kbju-card").classList.toggle("hidden", state.productMode !== "diary");
+  document.getElementById("retail-audit-card").classList.toggle("hidden", state.productMode !== "retail");
+  if (analyzeCanvas) {
+    analyzeCanvas.setOverlayZones(
+      state.productMode === "retail" ? state.retailZones : [],
+      state.productMode === "retail" ? state.retailMisplaced : {}
+    );
   }
 }
 
@@ -791,6 +1456,7 @@ async function handleAnalyzeFile(file) {
       data.estimated_portion_grams || null,
       data.estimated_calibers || null
     );
+    renderRetailAudit();
 
     document.getElementById("scene-note").disabled = false;
     document.getElementById("btn-save-scene").disabled = false;
@@ -1129,6 +1795,7 @@ function switchTab(tabName) {
     panel.classList.toggle("active", panel.id === `tab-${tabName}`);
   });
   if (tabName === "history") {
+    setRetailDrawMode(false);
     loadTodayDiary();
     loadHistory().catch((err) => showToast(err.message, "error"));
   } else if (analyzeCanvas && analyzeCanvas.image) {
@@ -1286,6 +1953,105 @@ function initUI() {
 
   document.getElementById("btn-copy-summary").addEventListener("click", copyNutritionSummary);
 
+  // Product mode switcher (Diary vs Retail Shelf Audit) & Retail controls
+  state.retailZoneSpecs = getRetailZoneTemplates(state.retailLayout, state.retailNorm);
+
+  document.querySelectorAll(".mode-btn").forEach((btn) => {
+    btn.addEventListener("click", () => applyProductMode(btn.dataset.mode));
+  });
+  document.querySelectorAll(".retail-layout-btn").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      setRetailDrawMode(false);
+      state.retailLayout = btn.dataset.layout;
+      state.retailZoneSpecs = getRetailZoneTemplates(state.retailLayout, state.retailNorm);
+      renderRetailAudit();
+    });
+  });
+  document.getElementById("retail-norm-input").addEventListener("input", (ev) => {
+    const val = Math.max(1, Math.round(Number(ev.target.value) || 10));
+    state.retailNorm = val;
+    state.retailZoneSpecs.forEach((z) => {
+      z.norm = val;
+    });
+    renderRetailAudit();
+  });
+  document.getElementById("btn-retail-draw-zone").addEventListener("click", () => {
+    setRetailDrawMode(!state.isDrawingRetailZone);
+  });
+  document.getElementById("btn-retail-clear-zones").addEventListener("click", () => {
+    setRetailDrawMode(false);
+    state.retailLayout = "custom";
+    state.retailZoneSpecs = [];
+    if (analyzeCanvas) analyzeCanvas.setHighlightedZoneId(null);
+    renderRetailAudit();
+  });
+
+  const retailZonesList = document.getElementById("retail-zones-list");
+  retailZonesList.addEventListener("input", (ev) => {
+    const target = ev.target;
+    const idx = Number(target.dataset.zoneIdx);
+    if (!Number.isInteger(idx) || !state.retailZoneSpecs[idx]) return;
+    if (target.classList.contains("rz-name-input")) {
+      state.retailZoneSpecs[idx].name = target.value || `Полка ${idx + 1}`;
+      syncRetailHeaderAndCanvas();
+    } else if (target.classList.contains("rz-norm-input")) {
+      state.retailZoneSpecs[idx].norm = Math.max(1, Math.round(Number(target.value) || 1));
+      syncRetailHeaderAndCanvas();
+      updateRetailZoneCardInPlace(idx);
+    }
+  });
+  retailZonesList.addEventListener("change", (ev) => {
+    const target = ev.target;
+    const idx = Number(target.dataset.zoneIdx);
+    if (!Number.isInteger(idx) || !state.retailZoneSpecs[idx]) return;
+    if (target.classList.contains("rz-target-select")) {
+      state.retailZoneSpecs[idx].targetClass = target.value;
+      renderRetailAudit();
+    } else if (target.classList.contains("rz-name-input")) {
+      state.retailZoneSpecs[idx].name = target.value.trim() || `Полка ${idx + 1}`;
+      renderRetailAudit();
+    } else if (target.classList.contains("rz-norm-input")) {
+      state.retailZoneSpecs[idx].norm = Math.max(1, Math.round(Number(target.value) || 1));
+      renderRetailAudit();
+    }
+  });
+  retailZonesList.addEventListener("click", (ev) => {
+    const delBtn = ev.target.closest(".rz-del-btn");
+    if (!delBtn) return;
+    const idx = Number(delBtn.dataset.zoneIdx);
+    if (!Number.isInteger(idx) || !state.retailZoneSpecs[idx]) return;
+    state.retailZoneSpecs.splice(idx, 1);
+    state.retailLayout = "custom";
+    if (analyzeCanvas) analyzeCanvas.setHighlightedZoneId(null);
+    renderRetailAudit();
+  });
+  retailZonesList.addEventListener("mouseover", (ev) => {
+    const card = ev.target.closest(".retail-zone-card");
+    if (analyzeCanvas) analyzeCanvas.setHighlightedZoneId(card ? card.dataset.zoneId : null);
+  });
+  retailZonesList.addEventListener("mouseleave", () => {
+    if (analyzeCanvas) analyzeCanvas.setHighlightedZoneId(null);
+  });
+
+  document.getElementById("btn-retail-to-note").addEventListener("click", () => {
+    const txt = buildRetailReportText();
+    if (!txt) return;
+    const noteEl = document.getElementById("scene-note");
+    noteEl.value = txt;
+    noteEl.focus();
+    showToast("Отчёт по полкам добавлен в заметку сцены", "success");
+  });
+  document.getElementById("btn-retail-copy").addEventListener("click", () => {
+    const txt = buildRetailReportText();
+    if (txt) {
+      copyTextToClipboard(
+        txt,
+        "Отчёт по полкам скопирован в буфер обмена",
+        "Не удалось скопировать отчёт"
+      );
+    }
+  });
+
   // History filters, sort & search
   document.getElementById("history-sort").addEventListener("change", (ev) => {
     state.historySort = ev.target.value;
@@ -1364,6 +2130,10 @@ function initUI() {
     const modalOpen = !document.getElementById("scene-modal").classList.contains("hidden");
     if (ev.key === "Escape" && modalOpen) {
       closeSceneModal();
+      return;
+    }
+    if (ev.key === "Escape" && state.isDrawingRetailZone) {
+      setRetailDrawMode(false);
       return;
     }
 
