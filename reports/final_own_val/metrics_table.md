@@ -1,7 +1,7 @@
 # Evaluation Report — `final`
 
 - **Dataset:** `data\own_val` (`165` images, `33` negatives)
-- **Weights:** `D:\main\hackAIRI\FruitLens\weights\best.pt` (SHA-256: `4e791fb2249eca720cf7f9b8f2b4db3c3b6e9d738bab72fcac226dd971196a8f`)
+- **Weights:** `D:\main\hackAIRI\FruitLens\weights\best.pt` (SHA-256: `2339e8659ba03f95cf8ff4946488d294c5074217e8ae015fe5cb36367180d61a`)
 - **Settings:** `conf=0.54`, `iou=0.50`, `imgsz=640`, `device=cuda`
 - **Hardware:** `Windows-11-10.0.26300-SP0` | CPU cores: `16` | RAM: `31.12 GB` | PyTorch `2.11.0+cu128` | Ultralytics `8.4.227`
 
@@ -9,13 +9,13 @@
 
 | mAP50 | mAP50:95 | Macro F1 | Micro P | Micro R | Empty Clean Rate | MAE total | MAE macro class | Mean ms | p95 ms | FPS |
 |---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
-| 0.8965 | 0.6075 | 0.8480 | 0.9135 | 0.8370 | 0.9394 | 0.2364 | 0.0742 | 22.8 | 24.6 | 43.8 |
+| 0.9276 | 0.5874 | 0.8717 | 0.9442 | 0.8194 | 1.0000 | 0.2424 | 0.0697 | 26.4 | 29.6 | 37.9 |
 
 ## Per-Class Metrics (IoU = 0.50)
 
 | Class | TP | FP | FN | Precision | Recall | F1 | MAE |
 |---|---:|---:|---:|---:|---:|---:|---:|
-| `apple` | 89 | 2 | 17 | 0.9780 | 0.8396 | 0.9036 | 0.1152 |
-| `banana` | 51 | 5 | 11 | 0.9107 | 0.8226 | 0.8644 | 0.0727 |
-| `pear` | 36 | 3 | 8 | 0.9231 | 0.8182 | 0.8675 | 0.0545 |
-| `orange` | 14 | 8 | 1 | 0.6364 | 0.9333 | 0.7568 | 0.0545 |
+| `apple` | 89 | 1 | 17 | 0.9889 | 0.8396 | 0.9082 | 0.1091 |
+| `banana` | 45 | 2 | 17 | 0.9574 | 0.7258 | 0.8257 | 0.0909 |
+| `pear` | 37 | 4 | 7 | 0.9024 | 0.8409 | 0.8706 | 0.0545 |
+| `orange` | 15 | 4 | 0 | 0.7895 | 1.0000 | 0.8824 | 0.0242 |

@@ -1,6 +1,6 @@
 task: detect
 mode: train
-model: weights\stage1_ext.pt
+model: weights\best_clean_bak.pt
 data: configs\data_stage2.yaml
 epochs: 10
 time: null
@@ -29,7 +29,7 @@ resume: false
 amp: true
 fraction: 1.0
 profile: false
-freeze: 10
+freeze: null
 multi_scale: 0.0
 compile: false
 channels_last: null
@@ -72,13 +72,13 @@ dynamic: false
 simplify: true
 opset: null
 workspace: null
-lr0: 5.0e-05
+lr0: 4.0e-05
 lrf: 0.1
 momentum: 0.937
 weight_decay: 0.0005
 warmup_epochs: 1.0
 warmup_momentum: 0.8
-warmup_bias_lr: 5.0e-05
+warmup_bias_lr: 4.0e-05
 distill_model: null
 dis: 6.0
 box: 7.5
@@ -104,7 +104,7 @@ perspective: 0.0
 flipud: 0.0
 fliplr: 0.5
 bgr: 0.0
-mosaic: 0.25
+mosaic: 0.2
 mixup: 0.0
 cutmix: 0.0
 copy_paste: 0.0

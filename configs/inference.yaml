@@ -1,7 +1,7 @@
 model:
   architecture: yolo26l
   weights_path: weights/best.pt
-  weights_sha256: 4e791fb2249eca720cf7f9b8f2b4db3c3b6e9d738bab72fcac226dd971196a8f
+  weights_sha256: 2339e8659ba03f95cf8ff4946488d294c5074217e8ae015fe5cb36367180d61a
   weights_url: ''
   task: detect
 inference:

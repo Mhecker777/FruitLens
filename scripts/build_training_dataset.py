@@ -12,6 +12,8 @@ from collections import Counter, defaultdict
 from dataclasses import dataclass
 from pathlib import Path
 
+import cv2
+import numpy as np
 import yaml
 from PIL import Image, ImageOps
 
@@ -428,16 +430,57 @@ def load_open_images_processed(oi_dir: Path, logger) -> list[SampleRecord]:
     return records
 
 
+def _apply_sensor_degradation(
+    src_path: Path,
+    dest_path: Path,
+    rng: np.random.Generator,
+    severity: str,
+) -> None:
+    """Apply deterministic sensor noise, blur, brightness shift, and JPEG compression."""
+    with Image.open(src_path) as img:
+        rgb = np.asarray(ImageOps.exif_transpose(img).convert("RGB"), dtype=np.float32)
+
+    if severity == "moderate":
+        sigma = float(rng.uniform(8.0, 22.0))
+        bright = float(rng.uniform(0.84, 1.12))
+        blur_prob = 0.40
+        blur_k = 3
+        jpeg_q = int(rng.integers(36, 62))
+    else:
+        sigma = float(rng.uniform(22.0, 36.0))
+        bright = float(rng.uniform(0.68, 0.94))
+        blur_prob = 0.65
+        blur_k = 5
+        jpeg_q = int(rng.integers(22, 38))
+
+    out = rgb * bright
+    if rng.random() < blur_prob:
+        out = cv2.GaussianBlur(out, (blur_k, blur_k), 0)
+
+    noise = rng.normal(0.0, sigma, size=out.shape).astype(np.float32)
+    out_u8 = np.clip(out + noise, 0.0, 255.0).astype(np.uint8)
+    bgr = cv2.cvtColor(out_u8, cv2.COLOR_RGB2BGR)
+    ok, enc = cv2.imencode(".jpg", bgr, [int(cv2.IMWRITE_JPEG_QUALITY), jpeg_q])
+    if ok:
+        dest_path.write_bytes(enc.tobytes())
+    else:
+        cv2.imwrite(str(dest_path), bgr)
+
+
 def _materialize_split(
     records: list[SampleRecord],
     images_out: Path,
     labels_out: Path,
     prefix: str = "",
+    noise_mod_frac: float = 0.0,
+    noise_heavy_frac: float = 0.0,
+    noise_seed: int = 42,
 ) -> dict[str, int]:
     """Copy images and write validated YOLO bbox labels to a split directory."""
     images_out.mkdir(parents=True, exist_ok=True)
     labels_out.mkdir(parents=True, exist_ok=True)
     stats: Counter[str] = Counter()
+    noise_rng = np.random.default_rng(noise_seed)
 
     for idx, rec in enumerate(records):
         name_stem = f"{prefix}{rec.sample_id}" if prefix else rec.sample_id
@@ -447,7 +490,14 @@ def _materialize_split(
             dest_img = images_out / f"{name_stem}_{idx:04d}.jpg"
         dest_lbl = labels_out / f"{dest_img.stem}.txt"
 
-        if rec.image_path.suffix.lower() in {".jpg", ".jpeg"}:
+        p_roll = float(noise_rng.random()) if (noise_mod_frac > 0 or noise_heavy_frac > 0) else 1.0
+        if p_roll < noise_heavy_frac:
+            _apply_sensor_degradation(rec.image_path, dest_img, noise_rng, severity="heavy")
+            stats["noisy_heavy"] += 1
+        elif p_roll < (noise_heavy_frac + noise_mod_frac):
+            _apply_sensor_degradation(rec.image_path, dest_img, noise_rng, severity="moderate")
+            stats["noisy_moderate"] += 1
+        elif rec.image_path.suffix.lower() in {".jpg", ".jpeg"}:
             shutil.copy2(rec.image_path, dest_img)
         else:
             with Image.open(rec.image_path) as img:
@@ -666,10 +716,25 @@ def build_stage2(args: argparse.Namespace, logger) -> int:
     val_images = out_dir / "images" / "val"
     val_labels = out_dir / "labels" / "val"
 
+    use_noise = bool(getattr(args, "noise_augment", False))
     stats_r1 = _materialize_split(own_train, train_images, train_labels, prefix="own_r1__")
-    stats_r2 = _materialize_split(own_train, train_images, train_labels, prefix="own_r2__")
+    stats_r2 = _materialize_split(
+        own_train,
+        train_images,
+        train_labels,
+        prefix="own_r2__",
+        noise_mod_frac=0.50 if use_noise else 0.0,
+        noise_heavy_frac=0.25 if use_noise else 0.0,
+        noise_seed=args.seed + 101,
+    )
     stats_ext = _materialize_split(
-        sampled_ext_pos + sampled_ext_neg, train_images, train_labels, prefix="ext__"
+        sampled_ext_pos + sampled_ext_neg,
+        train_images,
+        train_labels,
+        prefix="ext__",
+        noise_mod_frac=0.30 if use_noise else 0.0,
+        noise_heavy_frac=0.15 if use_noise else 0.0,
+        noise_seed=args.seed + 202,
     )
     val_stats = _materialize_split(own_val, val_images, val_labels)
 
@@ -725,6 +790,11 @@ def parse_args() -> argparse.Namespace:
     )
     parser.add_argument("--stage2-ext-positives", type=int, default=200)
     parser.add_argument("--stage2-ext-negatives", type=int, default=100)
+    parser.add_argument(
+        "--noise-augment",
+        action="store_true",
+        help="Add deterministic moderate/heavy noise, blur, and JPEG artifacts to Stage 2 train.",
+    )
     parser.add_argument("--verbose", action="store_true")
     return parser.parse_args()
 
