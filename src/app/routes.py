@@ -9,6 +9,7 @@ from fastapi import (
     APIRouter,
     Depends,
     File,
+    Form,
     HTTPException,
     Query,
     Request,
@@ -20,6 +21,8 @@ from fastapi.responses import FileResponse
 
 from src.app.schemas import (
     AnalyzeResponse,
+    BatchAnalyzeResponse,
+    DebugEvaluateResponse,
     HealthResponse,
     SaveSceneRequest,
     SceneDetail,
@@ -192,3 +195,61 @@ def export_scenes(
         media_type=media_type,
         headers={"Content-Disposition": f'attachment; filename="{filename}"'},
     )
+
+
+@router.post("/api/debug/batch", response_model=BatchAnalyzeResponse)
+async def debug_batch_analyze(
+    files: list[UploadFile] = File(...),  # noqa: B008
+    conf: float | None = Form(default=None),
+    service: SceneService = Depends(get_scene_service),  # noqa: B008
+) -> BatchAnalyzeResponse:
+    """Run batch inference on multiple uploaded JPEG/PNG images."""
+    staged: list[tuple[str, bytes, str | None]] = []
+    for item in files:
+        raw_bytes = await item.read()
+        staged.append((item.filename or "image.jpg", raw_bytes, item.content_type))
+    try:
+        return service.analyze_batch(staged, conf_threshold=conf)
+    except BadRequestError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except DetectorUnavailableError as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc
+
+
+@router.post("/api/debug/evaluate", response_model=DebugEvaluateResponse)
+async def debug_evaluate_labeled(
+    files: list[UploadFile] = File(...),  # noqa: B008
+    conf: float | None = Form(default=None),
+    iou: float = Form(default=0.50),
+    treat_unlabeled_as_empty: bool = Form(default=True),
+    service: SceneService = Depends(get_scene_service),  # noqa: B008
+) -> DebugEvaluateResponse:
+    """Evaluate detector against uploaded images paired with YOLO .txt or COCO JSON labels."""
+    images: list[tuple[str, bytes, str | None]] = []
+    label_files: dict[str, bytes] = {}
+    coco_json_bytes: bytes | None = None
+
+    for item in files:
+        fname = Path(item.filename or "file").name
+        suffix = Path(fname).suffix.lower()
+        raw_bytes = await item.read()
+        if suffix == ".txt":
+            label_files[fname] = raw_bytes
+        elif suffix == ".json":
+            coco_json_bytes = raw_bytes
+        else:
+            images.append((fname, raw_bytes, item.content_type))
+
+    try:
+        return service.evaluate_labeled_batch(
+            images=images,
+            label_files=label_files,
+            coco_json_bytes=coco_json_bytes,
+            conf_threshold=conf,
+            iou_threshold=iou,
+            treat_unlabeled_as_empty=treat_unlabeled_as_empty,
+        )
+    except BadRequestError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+    except DetectorUnavailableError as exc:
+        raise HTTPException(status_code=503, detail=str(exc)) from exc

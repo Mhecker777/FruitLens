@@ -1942,4 +1942,232 @@ body {
   flex-wrap: wrap;
 }
 
+/* Debug & Batch Evaluation Tab */
+.debug-setup-card {
+  margin-bottom: 18px;
+}
+
+.debug-subtitle {
+  margin: 4px 0 0;
+  font-size: 0.84rem;
+  color: var(--text-muted);
+}
+
+.debug-mode-btn {
+  border: none;
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: 0.8rem;
+  font-weight: 600;
+  padding: 6px 12px;
+  border-radius: 7px;
+  cursor: pointer;
+}
+
+.debug-mode-btn.active {
+  background: var(--surface);
+  color: var(--text);
+  box-shadow: var(--shadow-sm);
+}
+
+.debug-params-row {
+  display: flex;
+  align-items: center;
+  gap: 18px;
+  flex-wrap: wrap;
+  margin-bottom: 14px;
+}
+
+.debug-param-field {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  font-size: 0.83rem;
+  font-weight: 600;
+  color: var(--text-secondary);
+}
+
+.debug-check-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font-size: 0.83rem;
+  color: var(--text-secondary);
+  cursor: pointer;
+}
+
+.debug-dropzone {
+  border: 2px dashed var(--border);
+  border-radius: 14px;
+  padding: 20px;
+  background: var(--surface-subtle);
+  text-align: center;
+  transition: border-color 0.15s, background-color 0.15s;
+}
+
+.debug-dropzone.drag-over {
+  border-color: var(--accent);
+  background: #EFF6FF;
+}
+
+.debug-drop-actions {
+  margin-top: 12px;
+  display: flex;
+  justify-content: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.debug-kpi-card {
+  margin-bottom: 18px;
+}
+
+.debug-export-bar {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.debug-kpi-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(125px, 1fr));
+  gap: 10px;
+}
+
+.debug-kpi-box {
+  background: var(--surface-subtle);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 10px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.dbg-kpi-lbl {
+  font-size: 0.74rem;
+  color: var(--text-muted);
+  font-weight: 600;
+}
+
+.dbg-kpi-val {
+  font-size: 1.05rem;
+  color: var(--text);
+  font-variant-numeric: tabular-nums;
+}
+
+.debug-table-wrap {
+  margin-top: 14px;
+  overflow-x: auto;
+}
+
+.debug-class-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.82rem;
+}
+
+.debug-class-table th,
+.debug-class-table td {
+  padding: 7px 10px;
+  border-bottom: 1px solid var(--border);
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+
+.debug-class-table th:first-child,
+.debug-class-table td:first-child {
+  text-align: left;
+  font-weight: 600;
+}
+
+.debug-filter-pills {
+  margin-bottom: 10px;
+}
+
+.debug-items-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  max-height: 520px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+
+.debug-item-row {
+  padding: 9px 11px;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  background: var(--surface-subtle);
+  cursor: pointer;
+  transition: border-color 0.15s, background-color 0.15s;
+}
+
+.debug-item-row:hover {
+  border-color: #94A3B8;
+}
+
+.debug-item-row.active {
+  border-color: var(--accent);
+  background: #EFF6FF;
+}
+
+.dbg-row-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.dbg-fname {
+  font-size: 0.83rem;
+  font-weight: 700;
+  color: var(--text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.dbg-badge {
+  font-size: 0.72rem;
+  font-weight: 700;
+  padding: 2px 8px;
+  border-radius: 999px;
+  flex-shrink: 0;
+}
+
+.dbg-badge.ok { background: #DCFCE7; color: #166534; }
+.dbg-badge.bad { background: #FEE2E2; color: #991B1B; }
+.dbg-badge.muted { background: var(--surface-muted); color: var(--text-muted); }
+
+.dbg-row-sub {
+  margin-top: 3px;
+  font-size: 0.76rem;
+  color: var(--text-muted);
+}
+
+.dbg-ok { color: #16A34A; font-weight: 700; }
+.dbg-bad { color: #DC2626; font-weight: 700; }
+.dbg-warn { color: #D97706; font-weight: 700; }
+
+.debug-layer-btn {
+  border: none;
+  background: transparent;
+  color: var(--text-secondary);
+  font-size: 0.79rem;
+  font-weight: 600;
+  padding: 6px 10px;
+  border-radius: 7px;
+  cursor: pointer;
+}
+
+.debug-layer-btn.active {
+  background: var(--surface);
+  color: var(--text);
+  box-shadow: var(--shadow-sm);
+}
+
+
 

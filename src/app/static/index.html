@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>FruitLens — Визуальный учёт фруктов и КБЖУ</title>
-  <link rel="stylesheet" href="/static/styles.css?v=5" />
+  <link rel="stylesheet" href="/static/styles.css?v=6" />
 </head>
 <body>
   <header class="app-header">
@@ -45,6 +45,16 @@
         >
           История и экспорт
           <span id="history-count-badge" class="count-pill">0</span>
+        </button>
+        <button
+          id="tab-btn-debug"
+          class="tab-btn"
+          type="button"
+          role="tab"
+          aria-selected="false"
+          data-tab="debug"
+        >
+          Отладка и проверка
         </button>
       </nav>
 
@@ -557,6 +567,173 @@
         <p>Сохранённых сцен пока нет или ни одна запись не подходит под фильтр.</p>
       </div>
     </section>
+
+    <!-- TAB 3: DEBUG & BATCH EVALUATION -->
+    <section id="tab-debug" class="tab-panel">
+      <div class="card debug-setup-card">
+        <div class="card-header">
+          <div>
+            <h2>Отладка и пакетная проверка модели</h2>
+            <p class="debug-subtitle">
+              Загрузите сразу несколько фото для массового прогона или добавьте разметку (YOLO .txt / COCO JSON) для расчёта метрик.
+            </p>
+          </div>
+          <div id="debug-mode-switch" class="mode-switch" role="group" aria-label="Режим отладки">
+            <button type="button" class="debug-mode-btn active" data-debug-mode="batch">
+              Пакетный прогон
+            </button>
+            <button type="button" class="debug-mode-btn" data-debug-mode="eval">
+              Проверка с разметкой (GT)
+            </button>
+          </div>
+        </div>
+
+        <div class="debug-params-row">
+          <label class="debug-param-field" for="debug-conf-input">
+            <span>Порог уверенности (conf)</span>
+            <input
+              id="debug-conf-input"
+              type="number"
+              class="mass-input"
+              min="0.05"
+              max="0.95"
+              step="0.01"
+              value="0.54"
+            />
+          </label>
+          <label id="debug-iou-wrap" class="debug-param-field hidden" for="debug-iou-input">
+            <span>IoU матчинга</span>
+            <input
+              id="debug-iou-input"
+              type="number"
+              class="mass-input"
+              min="0.10"
+              max="0.95"
+              step="0.05"
+              value="0.50"
+            />
+          </label>
+          <label id="debug-empty-wrap" class="debug-check-label hidden" for="debug-unlabeled-empty">
+            <input id="debug-unlabeled-empty" type="checkbox" checked />
+            <span>Считать фото без .txt пустыми (негативными)</span>
+          </label>
+        </div>
+
+        <div id="debug-dropzone" class="debug-dropzone" tabindex="0">
+          <input
+            id="debug-file-input"
+            type="file"
+            multiple
+            accept="image/jpeg,image/png,.jpg,.jpeg,.png,.txt,.json"
+            class="sr-only"
+          />
+          <input
+            id="debug-dir-input"
+            type="file"
+            webkitdirectory
+            directory
+            multiple
+            class="sr-only"
+          />
+          <div class="debug-drop-inner">
+            <p class="dropzone-title">Перетащите сразу пачку фото (и .txt / COCO .json при проверке)</p>
+            <p id="debug-queue-summary" class="dropzone-hint">Очередь пуста · выберите файлы или целую папку</p>
+            <div class="debug-drop-actions">
+              <button id="btn-debug-pick-files" type="button" class="btn btn-secondary btn-sm">
+                Выбрать файлы
+              </button>
+              <button id="btn-debug-pick-dir" type="button" class="btn btn-secondary btn-sm">
+                Выбрать папку
+              </button>
+              <button id="btn-debug-clear-queue" type="button" class="btn btn-secondary btn-sm" disabled>
+                Очистить
+              </button>
+              <button id="btn-debug-run" type="button" class="btn btn-primary btn-sm" disabled>
+                Запустить прогон
+              </button>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div id="debug-results-wrap" class="debug-results-wrap hidden">
+        <div class="card debug-kpi-card">
+          <div class="card-header">
+            <h2 id="debug-summary-title">Сводка прогона</h2>
+            <div id="debug-export-bar" class="debug-export-bar">
+              <button id="btn-debug-export-counts" type="button" class="btn btn-secondary btn-sm">
+                Counts CSV
+              </button>
+              <button id="btn-debug-export-boxes" type="button" class="btn btn-secondary btn-sm">
+                Boxes CSV
+              </button>
+              <button id="btn-debug-export-json" type="button" class="btn btn-primary btn-sm">
+                Detailed JSON
+              </button>
+            </div>
+          </div>
+
+          <div id="debug-kpi-grid" class="debug-kpi-grid"></div>
+          <div id="debug-per-class-wrap" class="debug-table-wrap hidden"></div>
+        </div>
+
+        <div class="analyze-layout debug-inspector-layout">
+          <div class="panel-col-left">
+            <div class="card canvas-card">
+              <div class="card-toolbar">
+                <div class="toolbar-left">
+                  <div class="layer-switch" role="group" aria-label="Слои отладки">
+                    <button type="button" class="debug-layer-btn active" data-layer="boxes_labels">
+                      Рамки + подписи
+                    </button>
+                    <button type="button" class="debug-layer-btn" data-layer="boxes">
+                      Только рамки
+                    </button>
+                    <button type="button" class="debug-layer-btn" data-layer="original">
+                      Оригинал
+                    </button>
+                  </div>
+
+                  <label class="toggle-switch" for="debug-toggle-conf">
+                    <input id="debug-toggle-conf" type="checkbox" class="toggle-input" checked />
+                    <span class="toggle-track" aria-hidden="true">
+                      <span class="toggle-thumb"></span>
+                    </span>
+                    <span class="toggle-label">Уверенность</span>
+                  </label>
+
+                  <label id="debug-gt-toggle-wrap" class="toggle-switch hidden" for="debug-toggle-gt">
+                    <input id="debug-toggle-gt" type="checkbox" class="toggle-input" checked />
+                    <span class="toggle-track" aria-hidden="true">
+                      <span class="toggle-thumb"></span>
+                    </span>
+                    <span class="toggle-label">GT разметка</span>
+                  </label>
+                </div>
+              </div>
+
+              <div class="canvas-stage">
+                <canvas id="debug-canvas"></canvas>
+              </div>
+              <div id="debug-canvas-meta" class="image-meta-bar">
+                <span>Выберите кадр из списка справа для визуального осмотра.</span>
+              </div>
+            </div>
+          </div>
+
+          <div class="panel-col-right">
+            <div class="card">
+              <div class="card-header">
+                <h2>Кадры выборки</h2>
+                <span id="debug-items-count-badge" class="metric-chip muted">0</span>
+              </div>
+              <div id="debug-filter-bar" class="filter-pills debug-filter-pills"></div>
+              <ul id="debug-items-list" class="debug-items-list"></ul>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
   </main>
 
   <!-- MODAL: SCENE DETAIL -->
@@ -619,6 +796,6 @@
 
   <div id="toast-container" class="toast-container" aria-live="polite"></div>
 
-  <script src="/static/app.js?v=5"></script>
+  <script src="/static/app.js?v=6"></script>
 </body>
 </html>

@@ -52,6 +52,9 @@ def test_health_and_nutrition_reference(api_client: TestClient) -> None:
     assert "btn-retail-draw-zone" in root_resp.text
     assert "retail-misplaced-banner" in root_resp.text
     assert "btn-download-canvas" in root_resp.text
+    assert "tab-btn-debug" in root_resp.text
+    assert "tab-debug" in root_resp.text
+    assert "debug-canvas" in root_resp.text
 
     css_resp = api_client.get("/static/styles.css")
     assert css_resp.status_code == 200
@@ -67,6 +70,7 @@ def test_health_and_nutrition_reference(api_client: TestClient) -> None:
     assert "computeRetailZones" in js_resp.text
     assert "computeMisplacedDetections" in js_resp.text
     assert "saveRetailConfig" in js_resp.text
+    assert "runDebugJob" in js_resp.text
 
     health_resp = api_client.get("/api/health")
     assert health_resp.status_code == 200
@@ -292,3 +296,92 @@ def test_deterministic_diet_recommendation_branches(api_client: TestClient) -> N
     assert "Отличный витаминный баланс" in build_diet_recommendation(
         1, vitamin_c_mg=75.0, potassium_mg=2000.0, fiber_g=15.0
     )
+
+
+def test_debug_batch_analyze_and_labeled_yolo_coco_evaluation(api_client: TestClient) -> None:
+    pos_bytes = _encode_image(200, 200, fmt="JPEG", color=(220, 60, 40))
+    neg_bytes = _encode_image(160, 160, fmt="PNG", color=(0, 0, 0))
+
+    # 1. Batch predict over multiple images
+    batch_resp = api_client.post(
+        "/api/debug/batch",
+        files=[
+            ("files", ("pos_mix.jpg", pos_bytes, "image/jpeg")),
+            ("files", ("neg_empty.png", neg_bytes, "image/png")),
+        ],
+        data={"conf": "0.50"},
+    )
+    assert batch_resp.status_code == 200
+    b = batch_resp.json()
+    assert b["total_images"] == 2
+    assert b["empty_images"] == 1
+    assert b["total_objects"] == 2
+    assert b["counts"]["apple"] == 1
+    assert b["counts"]["banana"] == 1
+    assert api_client.get(b["items"][0]["preview_url"]).status_code == 200
+
+    # 2. Labeled evaluation with YOLO .txt matching FakeDetector's boxes + unlabeled negative
+    # FakeDetector emits: apple [10, 10, 90, 90], banana [20, 15, 100, 85] on 200x200
+    yolo_txt = (
+        b"0 0.250000 0.250000 0.400000 0.400000\n"
+        b"1 0.300000 0.250000 0.400000 0.350000\n"
+    )
+    eval_yolo_resp = api_client.post(
+        "/api/debug/evaluate",
+        files=[
+            ("files", ("pos_mix.jpg", pos_bytes, "image/jpeg")),
+            ("files", ("pos_mix.txt", yolo_txt, "text/plain")),
+            ("files", ("neg_empty.png", neg_bytes, "image/png")),
+        ],
+        data={"conf": "0.40", "iou": "0.50", "treat_unlabeled_as_empty": "true"},
+    )
+    assert eval_yolo_resp.status_code == 200
+    ey = eval_yolo_resp.json()
+    assert ey["evaluated_images"] == 2
+    assert ey["labeled_images"] == 1
+    assert ey["unlabeled_as_empty_count"] == 1
+    assert ey["mAP50"] == 1.0
+    assert ey["empty_scene_clean_rate"] == 1.0
+    assert ey["mae_total"] == 0.0
+    assert ey["per_class"]["apple"]["tp"] == 1
+    assert ey["per_class"]["banana"]["tp"] == 1
+    assert ey["items"][0]["tp"] == 2 and ey["items"][0]["fp"] == 0 and ey["items"][0]["fn"] == 0
+
+    # 3. Labeled evaluation with COCO JSON
+    coco_payload = {
+        "categories": [
+            {"id": 1, "name": "apple"},
+            {"id": 2, "name": "banana"},
+            {"id": 3, "name": "pear"},
+            {"id": 4, "name": "orange"},
+        ],
+        "images": [
+            {"id": 1, "file_name": "pos_mix.jpg", "width": 200, "height": 200},
+            {"id": 2, "file_name": "neg_empty.png", "width": 160, "height": 160},
+        ],
+        "annotations": [
+            {"id": 1, "image_id": 1, "category_id": 1, "bbox": [10.0, 10.0, 80.0, 80.0]},
+            {"id": 2, "image_id": 1, "category_id": 2, "bbox": [20.0, 15.0, 80.0, 70.0]},
+        ],
+    }
+    eval_coco_resp = api_client.post(
+        "/api/debug/evaluate",
+        files=[
+            ("files", ("pos_mix.jpg", pos_bytes, "image/jpeg")),
+            ("files", ("neg_empty.png", neg_bytes, "image/png")),
+            (
+                "files",
+                (
+                    "_annotations.coco.json",
+                    json.dumps(coco_payload).encode("utf-8"),
+                    "application/json",
+                ),
+            ),
+        ],
+        data={"conf": "0.40", "iou": "0.50", "treat_unlabeled_as_empty": "false"},
+    )
+    assert eval_coco_resp.status_code == 200
+    ec = eval_coco_resp.json()
+    assert ec["labeled_images"] == 2
+    assert ec["mAP50"] == 1.0
+    assert ec["empty_scene_clean_rate"] == 1.0

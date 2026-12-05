@@ -19,8 +19,13 @@ from PIL import Image, ImageOps, UnidentifiedImageError
 from src.app.repository import SceneRepository
 from src.app.schemas import (
     AnalyzeResponse,
+    BatchAnalyzeItem,
+    BatchAnalyzeResponse,
+    DebugEvalImageItem,
+    DebugEvaluateResponse,
     DetectionDTO,
     DiaryMetricProgress,
+    GroundTruthBoxDTO,
     HealthResponse,
     SaveSceneRequest,
     SceneDetail,
@@ -35,8 +40,20 @@ from src.core.config import (
     load_inference_config,
     load_nutrition_reference,
 )
-from src.core.constants import CLASS_NAMES
+from src.core.constants import (
+    CLASS_NAMES,
+    CLASS_TO_COCO_ID,
+    COCO_ID_TO_CLASS,
+    YOLO_ID_TO_CLASS,
+)
 from src.core.nutrition import SceneNutrition, calculate_scene_nutrition
+from src.ml.metrics import (
+    BoxRecord,
+    GroundTruthImage,
+    PredictionImage,
+    evaluate_coco_map,
+    evaluate_operating_point,
+)
 from src.ml.weight_estimator import estimate_scene_weights
 
 logger = logging.getLogger("fruitlens.app.services")
@@ -584,3 +601,380 @@ class SceneService:
 
         content = buf.getvalue().encode("utf-8-sig")
         return content, "text/csv; charset=utf-8", f"fruitlens_export_{stamp}.csv"
+
+    def _stage_tmp_preview_jpeg(self, rgb: Image.Image) -> str:
+        """Save RGB image to storage/tmp/ and return its /api/tmp preview URL."""
+        upload_id = uuid.uuid4().hex
+        self.paths.storage_tmp_dir.mkdir(parents=True, exist_ok=True)
+        rgb.save(self.paths.storage_tmp_dir / f"{upload_id}.jpg", format="JPEG", quality=92)
+        return f"/api/tmp/{upload_id}"
+
+    def _predict_dual_pass(
+        self, rgb: Image.Image, op_conf: float
+    ) -> tuple[tuple[BoxRecord, ...], list[DetectionDTO], float]:
+        """Run one PR-pass (if supported) and filter detections by operating threshold."""
+        max_det = int(getattr(self.detector, "max_det", self.inference_config.inference.max_det))
+        try:
+            pr_res = self.detector.predict(rgb, conf_threshold=0.001, max_det=max_det)
+        except TypeError:
+            pr_res = self.detector.predict(rgb)
+
+        pr_boxes = tuple(
+            BoxRecord(
+                class_id=int(d.class_id),
+                bbox_xyxy=(
+                    float(d.bbox_xyxy[0]),
+                    float(d.bbox_xyxy[1]),
+                    float(d.bbox_xyxy[2]),
+                    float(d.bbox_xyxy[3]),
+                ),
+                confidence=float(d.confidence),
+            )
+            for d in pr_res.detections
+        )
+        op_dtos = [
+            DetectionDTO(
+                class_id=d.class_id,
+                class_name=d.class_name,
+                confidence=d.confidence,
+                bbox_xyxy=list(d.bbox_xyxy),
+            )
+            for d in pr_res.detections
+            if float(d.confidence) >= op_conf
+        ]
+        return pr_boxes, op_dtos, float(pr_res.inference_ms)
+
+    def _resolve_op_conf(self, conf_threshold: float | None) -> float:
+        default_conf = float(
+            getattr(self.detector, "conf_threshold", self.inference_config.inference.conf_threshold)
+        )
+        if conf_threshold is None:
+            return default_conf
+        if not (0.01 <= conf_threshold <= 0.99):
+            raise BadRequestError("conf_threshold must be between 0.01 and 0.99.")
+        return round(float(conf_threshold), 4)
+
+    def analyze_batch(
+        self,
+        files: list[tuple[str, bytes, str | None]],
+        conf_threshold: float | None = None,
+    ) -> BatchAnalyzeResponse:
+        """Run FruitDetector over multiple uploaded JPEG/PNG images for batch inspection."""
+        if self.detector is None:
+            raise DetectorUnavailableError(self.detector_error or "Detector is not initialized.")
+        if not files:
+            raise BadRequestError("No image files provided for batch analysis.")
+
+        op_conf = self._resolve_op_conf(conf_threshold)
+        total_counts: dict[str, int] = {name: 0 for name in CLASS_NAMES}
+        empty_images = 0
+        total_ms = 0.0
+        items: list[BatchAnalyzeItem] = []
+
+        for filename, raw_bytes, content_type in files:
+            clean_name = Path(filename or "image.jpg").name
+            rgb = self._validate_and_decode_image(raw_bytes, content_type)
+            width, height = rgb.size
+            _, op_dtos, infer_ms = self._predict_dual_pass(rgb, op_conf=op_conf)
+            preview_url = self._stage_tmp_preview_jpeg(rgb)
+
+            counts: dict[str, int] = {name: 0 for name in CLASS_NAMES}
+            for det in op_dtos:
+                if det.class_name in counts:
+                    counts[det.class_name] += 1
+                    total_counts[det.class_name] += 1
+            total_count = sum(counts.values())
+            if total_count == 0:
+                empty_images += 1
+            total_ms += infer_ms
+
+            items.append(
+                BatchAnalyzeItem(
+                    filename=clean_name,
+                    preview_url=preview_url,
+                    width=width,
+                    height=height,
+                    counts=counts,
+                    total_count=total_count,
+                    inference_ms=round(infer_ms, 2),
+                    detections=op_dtos,
+                )
+            )
+
+        self.cleanup_expired_tmp()
+        n = len(items)
+        return BatchAnalyzeResponse(
+            total_images=n,
+            empty_images=empty_images,
+            total_objects=sum(total_counts.values()),
+            counts=total_counts,
+            avg_inference_ms=round(total_ms / n, 2) if n else 0.0,
+            conf_threshold=op_conf,
+            items=items,
+        )
+
+    def evaluate_labeled_batch(
+        self,
+        images: list[tuple[str, bytes, str | None]],
+        label_files: dict[str, bytes],
+        coco_json_bytes: bytes | None = None,
+        conf_threshold: float | None = None,
+        iou_threshold: float = 0.50,
+        treat_unlabeled_as_empty: bool = True,
+    ) -> DebugEvaluateResponse:
+        """Evaluate detector metrics on uploaded images paired with YOLO .txt or COCO JSON."""
+        if self.detector is None:
+            raise DetectorUnavailableError(self.detector_error or "Detector is not initialized.")
+        if not images:
+            raise BadRequestError("No image files provided for evaluation.")
+        if not (0.10 <= iou_threshold <= 0.95):
+            raise BadRequestError("iou_threshold must be between 0.10 and 0.95.")
+
+        op_conf = self._resolve_op_conf(conf_threshold)
+        coco_gt_map = _parse_coco_labels_bytes(coco_json_bytes) if coco_json_bytes else {}
+        yolo_by_stem = {Path(k).stem.lower(): v for k, v in label_files.items()}
+
+        ground_truths: list[GroundTruthImage] = []
+        pr_preds: list[PredictionImage] = []
+        op_preds: list[PredictionImage] = []
+        staged_rows: list[dict[str, Any]] = []
+
+        labeled_images = 0
+        unlabeled_as_empty_count = 0
+        skipped_unlabeled_count = 0
+        total_ms = 0.0
+
+        for idx, (filename, raw_bytes, content_type) in enumerate(images):
+            clean_name = Path(filename or f"image_{idx}.jpg").name
+            stem_lower = Path(clean_name).stem.lower()
+            rgb = self._validate_and_decode_image(raw_bytes, content_type)
+            width, height = rgb.size
+
+            has_coco = clean_name in coco_gt_map or stem_lower in coco_gt_map
+            has_yolo = stem_lower in yolo_by_stem
+            has_label = has_coco or has_yolo
+
+            if not has_label and not treat_unlabeled_as_empty:
+                skipped_unlabeled_count += 1
+                continue
+
+            if has_coco:
+                gt_boxes = coco_gt_map.get(clean_name) or coco_gt_map.get(stem_lower, ())
+            elif has_yolo:
+                gt_boxes = _parse_yolo_label_bytes(yolo_by_stem[stem_lower], width, height)
+            else:
+                gt_boxes = ()
+
+            if has_label:
+                labeled_images += 1
+            else:
+                unlabeled_as_empty_count += 1
+
+            pr_boxes, op_dtos, infer_ms = self._predict_dual_pass(rgb, op_conf=op_conf)
+            preview_url = self._stage_tmp_preview_jpeg(rgb)
+            total_ms += infer_ms
+
+            eval_key = f"{idx:04d}__{clean_name}"
+            ground_truths.append(
+                GroundTruthImage(image_id=eval_key, width=width, height=height, boxes=gt_boxes)
+            )
+            pr_preds.append(PredictionImage(image_id=eval_key, boxes=pr_boxes))
+            op_boxes = tuple(
+                BoxRecord(
+                    class_id=int(d.class_id),
+                    bbox_xyxy=(
+                        float(d.bbox_xyxy[0]),
+                        float(d.bbox_xyxy[1]),
+                        float(d.bbox_xyxy[2]),
+                        float(d.bbox_xyxy[3]),
+                    ),
+                    confidence=float(d.confidence),
+                )
+                for d in op_dtos
+            )
+            op_preds.append(PredictionImage(image_id=eval_key, boxes=op_boxes))
+
+            gt_counts: dict[str, int] = {name: 0 for name in CLASS_NAMES}
+            gt_dtos: list[GroundTruthBoxDTO] = []
+            for gb in gt_boxes:
+                cname = COCO_ID_TO_CLASS.get(gb.class_id)
+                if cname is None:
+                    continue
+                gt_counts[cname] += 1
+                gt_dtos.append(
+                    GroundTruthBoxDTO(
+                        class_id=gb.class_id,
+                        class_name=cname,
+                        bbox_xyxy=list(gb.bbox_xyxy),
+                    )
+                )
+
+            pred_counts: dict[str, int] = {name: 0 for name in CLASS_NAMES}
+            for pdto in op_dtos:
+                if pdto.class_name in pred_counts:
+                    pred_counts[pdto.class_name] += 1
+
+            staged_rows.append(
+                {
+                    "filename": clean_name,
+                    "preview_url": preview_url,
+                    "width": width,
+                    "height": height,
+                    "has_label": has_label,
+                    "gt_counts": gt_counts,
+                    "pred_counts": pred_counts,
+                    "inference_ms": round(infer_ms, 2),
+                    "gt_boxes": gt_dtos,
+                    "detections": op_dtos,
+                }
+            )
+
+        self.cleanup_expired_tmp()
+        if not ground_truths:
+            raise BadRequestError(
+                "No matching images with annotations found. Include .txt / COCO JSON labels "
+                "or enable empty handling for unlabeled photos."
+            )
+
+        coco_metrics = evaluate_coco_map(ground_truths, pr_preds)
+        op_metrics = evaluate_operating_point(
+            ground_truths=ground_truths,
+            predictions=op_preds,
+            conf_threshold=op_conf,
+            iou_threshold=iou_threshold,
+        )
+
+        items = [
+            DebugEvalImageItem(
+                filename=row["filename"],
+                preview_url=row["preview_url"],
+                width=row["width"],
+                height=row["height"],
+                has_label=row["has_label"],
+                gt_count=int(per_img["gt_count"]),
+                pred_count=int(per_img["pred_count"]),
+                tp=int(per_img["tp"]),
+                fp=int(per_img["fp"]),
+                fn=int(per_img["fn"]),
+                gt_counts=row["gt_counts"],
+                pred_counts=row["pred_counts"],
+                inference_ms=row["inference_ms"],
+                gt_boxes=row["gt_boxes"],
+                detections=row["detections"],
+            )
+            for row, per_img in zip(staged_rows, op_metrics["per_image"], strict=True)
+        ]
+
+        n_eval = len(items)
+        return DebugEvaluateResponse(
+            total_images=len(images),
+            evaluated_images=n_eval,
+            labeled_images=labeled_images,
+            unlabeled_as_empty_count=unlabeled_as_empty_count,
+            skipped_unlabeled_count=skipped_unlabeled_count,
+            conf_threshold=op_conf,
+            iou_threshold=round(float(iou_threshold), 4),
+            mAP50=coco_metrics["mAP50"],
+            mAP50_95=coco_metrics["mAP50_95"],
+            macro_f1=float(op_metrics["macro_f1"]),
+            micro_precision=float(op_metrics["micro_precision"]),
+            micro_recall=float(op_metrics["micro_recall"]),
+            micro_f1=float(op_metrics["micro_f1"]),
+            empty_scene_clean_rate=float(op_metrics["empty_scene_clean_rate"]),
+            mae_total=float(op_metrics["mae_total"]),
+            mae_macro_class=float(op_metrics["mae_macro_class"]),
+            avg_inference_ms=round(total_ms / n_eval, 2) if n_eval else 0.0,
+            per_class=op_metrics["per_class"],
+            items=items,
+        )
+
+
+def _parse_yolo_label_bytes(raw_bytes: bytes, width: int, height: int) -> tuple[BoxRecord, ...]:
+    """Parse normalized YOLO .txt annotations (0..3) into pixel COCO BoxRecords (1..4)."""
+    text = raw_bytes.decode("utf-8", errors="ignore")
+    boxes: list[BoxRecord] = []
+    for line_no, raw_line in enumerate(text.splitlines(), start=1):
+        line = raw_line.strip()
+        if not line:
+            continue
+        parts = line.split()
+        if len(parts) < 5:
+            raise BadRequestError(f"Invalid YOLO label format at line {line_no}: '{line}'")
+        try:
+            yolo_id = int(float(parts[0]))
+            xc, yc, bw, bh = (float(parts[1]), float(parts[2]), float(parts[3]), float(parts[4]))
+        except ValueError as exc:
+            raise BadRequestError(f"Non-numeric YOLO coordinates at line {line_no}") from exc
+        cls_name = YOLO_ID_TO_CLASS.get(yolo_id)
+        if cls_name is None:
+            continue
+        x1 = max(0.0, (xc - bw * 0.5) * width)
+        y1 = max(0.0, (yc - bh * 0.5) * height)
+        x2 = min(float(width), (xc + bw * 0.5) * width)
+        y2 = min(float(height), (yc + bh * 0.5) * height)
+        if x2 <= x1 or y2 <= y1:
+            continue
+        boxes.append(
+            BoxRecord(
+                class_id=CLASS_TO_COCO_ID[cls_name],
+                bbox_xyxy=(round(x1, 2), round(y1, 2), round(x2, 2), round(y2, 2)),
+                confidence=1.0,
+            )
+        )
+    return tuple(boxes)
+
+
+def _parse_coco_labels_bytes(raw_bytes: bytes) -> dict[str, tuple[BoxRecord, ...]]:
+    """Parse COCO detection JSON into a lookup keyed by filename and lowercase stem."""
+    try:
+        payload = json.loads(raw_bytes.decode("utf-8"))
+    except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+        raise BadRequestError(f"Invalid COCO JSON annotation file: {exc}") from exc
+
+    if not isinstance(payload, dict) or "images" not in payload or "annotations" not in payload:
+        raise BadRequestError("COCO JSON must contain 'images' and 'annotations' arrays.")
+
+    cat_to_coco_id: dict[int, int] = {}
+    for cat in payload.get("categories") or []:
+        cid = int(cat.get("id", -1))
+        cname = str(cat.get("name", "")).strip().lower()
+        if cname in CLASS_TO_COCO_ID:
+            cat_to_coco_id[cid] = CLASS_TO_COCO_ID[cname]
+        elif cid in COCO_ID_TO_CLASS:
+            cat_to_coco_id[cid] = cid
+
+    img_id_to_names: dict[int, tuple[str, str]] = {}
+    for img in payload.get("images") or []:
+        img_id = int(img["id"])
+        fname = Path(str(img["file_name"])).name
+        img_id_to_names[img_id] = (fname, Path(fname).stem.lower())
+
+    grouped: dict[str, list[BoxRecord]] = {}
+    for names in img_id_to_names.values():
+        grouped.setdefault(names[0], [])
+        grouped.setdefault(names[1], [])
+
+    for ann in payload.get("annotations") or []:
+        img_id = int(ann.get("image_id", -1))
+        if img_id not in img_id_to_names:
+            continue
+        raw_cid = int(ann.get("category_id", -1))
+        coco_cid = cat_to_coco_id.get(raw_cid, raw_cid if raw_cid in COCO_ID_TO_CLASS else None)
+        if coco_cid is None:
+            continue
+        bbox = ann.get("bbox") or []
+        if len(bbox) != 4:
+            continue
+        x, y, w, h = (float(bbox[0]), float(bbox[1]), float(bbox[2]), float(bbox[3]))
+        if w <= 0.0 or h <= 0.0:
+            continue
+        box = BoxRecord(
+            class_id=coco_cid,
+            bbox_xyxy=(round(x, 2), round(y, 2), round(x + w, 2), round(y + h, 2)),
+            confidence=1.0,
+        )
+        fname, stem = img_id_to_names[img_id]
+        grouped[fname].append(box)
+        grouped[stem].append(box)
+
+    return {k: tuple(v) for k, v in grouped.items()}

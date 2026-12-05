@@ -28,6 +28,7 @@
   - **Трекер дня (`/api/diary/today`):** агрегирует потреблённые за текущие сутки калории, белки/жиры/углеводы, клетчатку, витамин C и калий с детерминированной подсказкой по балансу рациона.
   - **Режим аудита витрины (`Витрина (Магазин)`):** быстрые шаблоны (`2_rows`, `3_rows`, `grid_2x2`, `full`) или **ручное рисование полок мышью прямо на Canvas**, индивидуальная норма и привязка каждой полки к целевому фрукту, автоматическая подсветка пересортицы (`⚠ Не там` красной рамкой на фото и в отчёте) и сохранение конфигурации полок в `localStorage`.
   - **Выгрузка кадра с разметкой (`Скачать PNG`):** сохранение снимка Canvas с рамками, зонами полок и предупреждениями одним кликом.
+  - **Вкладка «Отладка и проверка» (`Batch Predict` + `GT Eval`):** пакетная загрузка пачки фото/папки с экспортом `Counts CSV` / `Boxes CSV` / `Detailed JSON`, а также загрузка размеченных фото (`YOLO .txt` или `COCO JSON`) с расчётом `mAP50`, `mAP50:95`, `Macro F1`, `Empty Clean Rate`, `MAE`, таблицей по классам и визуальным сравнением `GT` и предсказаний на Canvas.
 
 ---
 
@@ -126,6 +127,7 @@ hackaton_AIRI/
 - `GET /api/diary/today` — сводка КБЖУ и микронутриентов за текущие сутки + рекомендация.
 - `GET /api/scenes`, `GET /api/scenes/{scene_id}`, `DELETE /api/scenes/{scene_id}` — история, поиск, фильтрация, удаление.
 - `GET /api/export?format=csv|json` — экспорт выбранных сцен или всей истории.
+- `POST /api/debug/batch` и `POST /api/debug/evaluate` — пакетный инференс нескольких фото и оценка метрик по загруженной `YOLO .txt` / `COCO JSON` разметке.
 
 ---
 
@@ -239,7 +241,7 @@ PYTORCH_ENABLE_MPS_FALLBACK=1 MPLBACKEND=Agg .venv/bin/pytest -v
 
 **Последний зафиксированный прогон на MacBook Pro M4 Max:**
 - `.venv/bin/ruff check src scripts tests` — **`All checks passed!`**
-- `PYTORCH_ENABLE_MPS_FALLBACK=1 MPLBACKEND=Agg .venv/bin/pytest -v` — **`38 passed in 1.73s`** *(включая `tests/test_smoke_model.py`)*.
+- `PYTORCH_ENABLE_MPS_FALLBACK=1 MPLBACKEND=Agg .venv/bin/pytest -v` — **`39 passed in 1.77s`** *(включая `tests/test_smoke_model.py` и API-тест пакетной проверки/GT)*.
 
 ---
 
@@ -258,13 +260,17 @@ PYTORCH_ENABLE_MPS_FALLBACK=1 MPLBACKEND=Agg .venv/bin/pytest -v
 
     ![Режим Дневник (ЗОЖ)](reports/screenshots/01_diary.png)
 
-  - *Режим «Витрина (Магазин)»* ([`02_retail.png`](reports/screenshots/02_retail.png) — целевой фрукт `apple` для Полки 1 и красная подсветка пересортицы):
+  - *Режим «Витрина (Магазин)»* ([`02_retail.png`](reports/screenshots/02_retail.png) — привязка полок к целевым фруктам `pear` / `orange`, статусы заполнения в % и красная подсветка пересортицы `⚠ Не там`):
 
     ![Режим Витрина (Магазин)](reports/screenshots/02_retail.png)
 
   - *Вкладка «История и экспорт»* ([`03_history.png`](reports/screenshots/03_history.png) — баланс рациона за сегодня, фильтры и экспорт CSV / JSON):
 
     ![Вкладка История и экспорт](reports/screenshots/03_history.png)
+
+  - *Вкладка «Отладка и проверка»* ([`04_debug_eval.png`](reports/screenshots/04_debug_eval.png) — пакетная загрузка фото + YOLO `.txt` разметки, `mAP50`, таблица по классам и визуальное сравнение GT vs Pred на Canvas):
+
+    ![Вкладка Отладка и проверка](reports/screenshots/04_debug_eval.png)
 - **Известные ограничения:**
   - При сильном перекрытии в плотных связках или корзинках при `imgsz=640` глубокие плоды могут детектироваться с пониженной уверенностью.
   - Автооценка массы в `weight_estimator.py` основана на площади контура без физического эталона (монеты/весов) в кадре и носит ориентировочный характер — для точного расчёта КБЖУ пользователь всегда может скорректировать граммы вручную.

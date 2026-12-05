@@ -74,6 +74,8 @@ class FruitCanvasRenderer {
     this.alwaysShowIndexInLabels = Boolean(options.alwaysShowIndexInLabels);
     this.image = null;
     this.detections = [];
+    this.gtBoxes = [];
+    this.showGtBoxes = true;
     this.layerMode = "boxes_labels";
     this.highlightedIndex = -1;
     this.highlightedClass = null;
@@ -105,8 +107,9 @@ class FruitCanvasRenderer {
     window.addEventListener("mouseup", (ev) => this._handleDragEnd(ev));
   }
 
-  load(imageUrl, detections) {
+  load(imageUrl, detections, gtBoxes = []) {
     this.detections = detections || [];
+    this.gtBoxes = Array.isArray(gtBoxes) ? gtBoxes : [];
     this.highlightedIndex = -1;
     this.highlightedClass = null;
     this.dragStart = null;
@@ -121,6 +124,14 @@ class FruitCanvasRenderer {
       img.onerror = () => reject(new Error("Не удалось загрузить изображение."));
       img.src = imageUrl;
     });
+  }
+
+  setShowGtBoxes(show) {
+    const next = Boolean(show);
+    if (this.showGtBoxes !== next) {
+      this.showGtBoxes = next;
+      this.render();
+    }
   }
 
   setLayerMode(mode) {
@@ -487,6 +498,40 @@ class FruitCanvasRenderer {
       ctx.fillText(hint, pillX + 7, pillY + 10.5);
       ctx.restore();
     }
+
+    if (this.showGtBoxes && this.gtBoxes.length) {
+      this.gtBoxes.forEach((gb) => {
+        const [gx1, gy1, gx2, gy2] = gb.bbox_xyxy;
+        const x1 = gx1 * scale;
+        const y1 = gy1 * scale;
+        const w = (gx2 - gx1) * scale;
+        const h = (gy2 - gy1) * scale;
+
+        ctx.save();
+        ctx.strokeStyle = "#10B981";
+        ctx.lineWidth = 2.2;
+        ctx.setLineDash([5, 4]);
+        ctx.strokeRect(x1, y1, w, h);
+        ctx.setLineDash([]);
+
+        if (this.layerMode === "boxes_labels") {
+          const gtName = getClassDisplayName(gb.class_name, this.useRussianLabels);
+          const gtLabel = `GT: ${gtName}`;
+          ctx.font = "700 11px -apple-system, BlinkMacSystemFont, Segoe UI, sans-serif";
+          const tw = ctx.measureText(gtLabel).width;
+          const pillW = tw + 12;
+          const pillH = 18;
+          const px = Math.max(0, Math.min(drawW - pillW, x1));
+          const py = y1 + h + pillH + 3 <= drawH ? y1 + h + 2 : Math.max(0, y1 + h - pillH - 2);
+          ctx.fillStyle = "rgba(16, 185, 129, 0.92)";
+          fillRoundedRect(ctx, px, py, pillW, pillH, 5);
+          ctx.fillStyle = "#FFFFFF";
+          ctx.textBaseline = "middle";
+          ctx.fillText(gtLabel, px + 6, py + pillH / 2 + 0.5);
+        }
+        ctx.restore();
+      });
+    }
   }
 }
 
@@ -513,6 +558,11 @@ const state = {
   historySort: "newest",
   historyItems: [],
   activeModalScene: null,
+  debugMode: "batch",
+  debugQueuedFiles: [],
+  debugResult: null,
+  debugFilter: "all",
+  debugSelectedIdx: 0,
 };
 
 function scaleToCaliberKey(scale) {
@@ -530,6 +580,7 @@ function formatCaliberBadge(caliberKey, count) {
 
 let analyzeCanvas = null;
 let modalCanvas = null;
+let debugCanvas = null;
 
 async function fetchJson(url, options) {
   const resp = await fetch(url, options);
@@ -553,6 +604,10 @@ async function loadHealth() {
     const badge = document.getElementById("history-count-badge");
     if (badge) {
       badge.textContent = String(h.saved_scenes_count ?? 0);
+    }
+    const debugConf = document.getElementById("debug-conf-input");
+    if (debugConf && h.conf_threshold !== undefined) {
+      debugConf.value = String(Number(h.conf_threshold).toFixed(2));
     }
   } catch {
     /* ignore transient health errors in header */
@@ -1902,12 +1957,431 @@ function switchTab(tabName) {
   document.querySelectorAll(".tab-panel").forEach((panel) => {
     panel.classList.toggle("active", panel.id === `tab-${tabName}`);
   });
-  if (tabName === "history") {
+  if (tabName !== "analyze") {
     setRetailDrawMode(false);
+  }
+  if (tabName === "history") {
     loadTodayDiary();
     loadHistory().catch((err) => showToast(err.message, "error"));
+  } else if (tabName === "debug") {
+    if (debugCanvas && debugCanvas.image) debugCanvas.render();
   } else if (analyzeCanvas && analyzeCanvas.image) {
     analyzeCanvas.render();
+  }
+}
+
+/* Debug & Batch Evaluation Module */
+function isDebugImageName(name) {
+  return /\.(jpe?g|png)$/i.test(name);
+}
+
+function isDebugLabelName(name) {
+  return /\.(txt|json)$/i.test(name);
+}
+
+function summarizeQueuedDebugFiles() {
+  let images = 0;
+  let txtLabels = 0;
+  let jsonLabels = 0;
+  state.debugQueuedFiles.forEach((f) => {
+    if (isDebugImageName(f.name)) images += 1;
+    else if (/\.txt$/i.test(f.name)) txtLabels += 1;
+    else if (/\.json$/i.test(f.name)) jsonLabels += 1;
+  });
+  return { images, txtLabels, jsonLabels };
+}
+
+function renderDebugQueueUI() {
+  const { images, txtLabels, jsonLabels } = summarizeQueuedDebugFiles();
+  const summaryEl = document.getElementById("debug-queue-summary");
+  const clearBtn = document.getElementById("btn-debug-clear-queue");
+  const runBtn = document.getElementById("btn-debug-run");
+  if (!summaryEl) return;
+
+  if (!images && !txtLabels && !jsonLabels) {
+    summaryEl.textContent = "Очередь пуста · выберите файлы или целую папку";
+  } else {
+    summaryEl.textContent =
+      `В очереди: ${images} фото · ${txtLabels} YOLO .txt · ${jsonLabels} COCO .json`;
+  }
+  if (clearBtn) clearBtn.disabled = state.debugQueuedFiles.length === 0;
+  if (runBtn) runBtn.disabled = images === 0;
+}
+
+function addDebugFiles(fileList) {
+  const byKey = new Map(state.debugQueuedFiles.map((f) => [`${f.name}::${f.size}`, f]));
+  let added = 0;
+  Array.from(fileList || []).forEach((file) => {
+    if (!isDebugImageName(file.name) && !isDebugLabelName(file.name)) return;
+    const key = `${file.name}::${file.size}`;
+    if (!byKey.has(key)) {
+      byKey.set(key, file);
+      added += 1;
+    }
+  });
+  state.debugQueuedFiles = Array.from(byKey.values());
+  renderDebugQueueUI();
+  if (added > 0) {
+    showToast(`Добавлено файлов в очередь: ${added}`, "info");
+  }
+}
+
+function setDebugMode(mode) {
+  state.debugMode = mode === "eval" ? "eval" : "batch";
+  document.querySelectorAll(".debug-mode-btn").forEach((btn) => {
+    btn.classList.toggle("active", btn.dataset.debugMode === state.debugMode);
+  });
+  document.getElementById("debug-iou-wrap").classList.toggle("hidden", state.debugMode !== "eval");
+  document.getElementById("debug-empty-wrap").classList.toggle("hidden", state.debugMode !== "eval");
+  document.getElementById("btn-debug-run").textContent =
+    state.debugMode === "eval" ? "Запустить проверку GT" : "Запустить прогон";
+}
+
+function triggerClientDownload(content, mimeType, filename) {
+  const blob = new Blob([content], { type: mimeType });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = filename;
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+function csvCell(val) {
+  const s = String(val ?? "");
+  return /[",\n]/.test(s) ? `"${s.replaceAll('"', '""')}"` : s;
+}
+
+function exportDebugCountsCsv() {
+  const res = state.debugResult;
+  if (!res || !res.items || !res.items.length) return;
+  const isEval = res.mode === "eval";
+  const header = isEval
+    ? ["filename", "has_label", "gt_total", "pred_total", "tp", "fp", "fn", ...CLASS_NAMES]
+    : ["filename", ...CLASS_NAMES, "total", "inference_ms"];
+  const rows = res.items.map((item) => {
+    if (isEval) {
+      return [
+        item.filename,
+        item.has_label,
+        item.gt_count,
+        item.pred_count,
+        item.tp,
+        item.fp,
+        item.fn,
+        ...CLASS_NAMES.map((c) => item.pred_counts[c] || 0),
+      ];
+    }
+    return [
+      item.filename,
+      ...CLASS_NAMES.map((c) => item.counts[c] || 0),
+      item.total_count,
+      item.inference_ms,
+    ];
+  });
+  const csv = "\uFEFF" + [header, ...rows].map((r) => r.map(csvCell).join(",")).join("\n");
+  triggerClientDownload(csv, "text/csv;charset=utf-8", "fruitlens_debug_counts.csv");
+}
+
+function exportDebugBoxesCsv() {
+  const res = state.debugResult;
+  if (!res || !res.items || !res.items.length) return;
+  const header = ["filename", "class_id", "class_name", "confidence", "x1", "y1", "x2", "y2"];
+  const rows = [];
+  res.items.forEach((item) => {
+    (item.detections || []).forEach((d) => {
+      rows.push([
+        item.filename,
+        d.class_id,
+        d.class_name,
+        d.confidence,
+        d.bbox_xyxy[0],
+        d.bbox_xyxy[1],
+        d.bbox_xyxy[2],
+        d.bbox_xyxy[3],
+      ]);
+    });
+  });
+  const csv = "\uFEFF" + [header, ...rows].map((r) => r.map(csvCell).join(",")).join("\n");
+  triggerClientDownload(csv, "text/csv;charset=utf-8", "fruitlens_debug_boxes.csv");
+}
+
+function exportDebugJson() {
+  const res = state.debugResult;
+  if (!res) return;
+  triggerClientDownload(
+    JSON.stringify(res.data, null, 2) + "\n",
+    "application/json;charset=utf-8",
+    res.mode === "eval" ? "fruitlens_debug_eval.json" : "fruitlens_debug_batch.json"
+  );
+}
+
+function selectDebugItem(filteredIdx, filteredItems) {
+  const item = filteredItems[filteredIdx];
+  if (!item || !debugCanvas) return;
+  state.debugSelectedIdx = filteredIdx;
+
+  document.querySelectorAll(".debug-item-row").forEach((el) => {
+    el.classList.toggle("active", Number(el.dataset.filteredIdx) === filteredIdx);
+  });
+
+  const gtBoxes = state.debugResult && state.debugResult.mode === "eval" ? item.gt_boxes || [] : [];
+  debugCanvas.load(item.preview_url, item.detections || [], gtBoxes).catch(() => {});
+
+  const metaEl = document.getElementById("debug-canvas-meta");
+  if (metaEl) {
+    if (state.debugResult && state.debugResult.mode === "eval") {
+      metaEl.innerHTML =
+        `<strong>${escapeHtml(item.filename)}</strong> · GT: ${item.gt_count} · Pred: ${item.pred_count} · ` +
+        `<span class="dbg-ok">TP ${item.tp}</span> / <span class="dbg-bad">FP ${item.fp}</span> / <span class="dbg-warn">FN ${item.fn}</span> · ${item.inference_ms.toFixed(1)} мс`;
+    } else {
+      metaEl.innerHTML =
+        `<strong>${escapeHtml(item.filename)}</strong> · ${item.width}×${item.height} · Объектов: ${item.total_count} · ${item.inference_ms.toFixed(1)} мс`;
+    }
+  }
+}
+
+function getFilteredDebugItems() {
+  const res = state.debugResult;
+  if (!res || !res.items) return [];
+  const f = state.debugFilter;
+  if (res.mode === "eval") {
+    if (f === "errors") return res.items.filter((i) => i.fp > 0 || i.fn > 0);
+    if (f === "fp") return res.items.filter((i) => i.fp > 0);
+    if (f === "fn") return res.items.filter((i) => i.fn > 0);
+    if (f === "clean") return res.items.filter((i) => i.fp === 0 && i.fn === 0);
+    return res.items;
+  }
+  if (f === "nonempty") return res.items.filter((i) => i.total_count > 0);
+  if (f === "empty") return res.items.filter((i) => i.total_count === 0);
+  return res.items;
+}
+
+function renderDebugItemsList() {
+  const listEl = document.getElementById("debug-items-list");
+  const countBadge = document.getElementById("debug-items-count-badge");
+  const filtered = getFilteredDebugItems();
+  if (countBadge) countBadge.textContent = String(filtered.length);
+
+  if (!filtered.length) {
+    listEl.innerHTML = '<li class="detections-empty">Нет кадров по выбранному фильтру.</li>';
+    return;
+  }
+
+  const isEval = state.debugResult && state.debugResult.mode === "eval";
+  listEl.innerHTML = filtered
+    .map((item, idx) => {
+      if (isEval) {
+        const hasErr = item.fp > 0 || item.fn > 0;
+        const badgeCls = hasErr ? "bad" : "ok";
+        const badgeTxt = hasErr ? `FP:${item.fp} FN:${item.fn}` : `OK (TP:${item.tp})`;
+        return `
+          <li class="debug-item-row" data-filtered-idx="${idx}">
+            <div class="dbg-row-top">
+              <span class="dbg-fname">${escapeHtml(item.filename)}</span>
+              <span class="dbg-badge ${badgeCls}">${badgeTxt}</span>
+            </div>
+            <div class="dbg-row-sub">GT: ${item.gt_count} · Pred: ${item.pred_count} · ${item.inference_ms.toFixed(1)} мс</div>
+          </li>
+        `;
+      }
+      const clsPills = CLASS_NAMES.filter((c) => (item.counts[c] || 0) > 0)
+        .map((c) => `${getClassDisplayName(c, true)}: ${item.counts[c]}`)
+        .join(" · ");
+      return `
+        <li class="debug-item-row" data-filtered-idx="${idx}">
+          <div class="dbg-row-top">
+            <span class="dbg-fname">${escapeHtml(item.filename)}</span>
+            <span class="dbg-badge ${item.total_count > 0 ? "ok" : "muted"}">${item.total_count} шт.</span>
+          </div>
+          <div class="dbg-row-sub">${escapeHtml(clsPills || "Пустой кадр (0 объектов)")} · ${item.inference_ms.toFixed(1)} мс</div>
+        </li>
+      `;
+    })
+    .join("");
+
+  listEl.querySelectorAll(".debug-item-row").forEach((row) => {
+    row.addEventListener("click", () => selectDebugItem(Number(row.dataset.filteredIdx), filtered));
+  });
+
+  selectDebugItem(0, filtered);
+}
+
+function renderDebugSummary() {
+  const res = state.debugResult;
+  if (!res) return;
+  const wrap = document.getElementById("debug-results-wrap");
+  const titleEl = document.getElementById("debug-summary-title");
+  const kpiGrid = document.getElementById("debug-kpi-grid");
+  const perClassWrap = document.getElementById("debug-per-class-wrap");
+  const filterBar = document.getElementById("debug-filter-bar");
+  const gtToggleWrap = document.getElementById("debug-gt-toggle-wrap");
+
+  wrap.classList.remove("hidden");
+  state.debugFilter = "all";
+
+  if (res.mode === "eval") {
+    const d = res.data;
+    titleEl.textContent =
+      `Проверка с разметкой · оценено ${d.evaluated_images} из ${d.total_images} (conf=${d.conf_threshold.toFixed(2)}, IoU=${d.iou_threshold.toFixed(2)})`;
+    gtToggleWrap.classList.remove("hidden");
+
+    const kpis = [
+      ["mAP50", d.mAP50.toFixed(4)],
+      ["mAP50:95", d.mAP50_95.toFixed(4)],
+      ["Macro F1", d.macro_f1.toFixed(4)],
+      ["Micro P / R", `${d.micro_precision.toFixed(3)} / ${d.micro_recall.toFixed(3)}`],
+      ["Empty Clean", `${(d.empty_scene_clean_rate * 100).toFixed(1)}%`],
+      ["MAE total", d.mae_total.toFixed(4)],
+      ["Mean latency", `${d.avg_inference_ms.toFixed(1)} мс`],
+    ];
+    kpiGrid.innerHTML = kpis
+      .map(
+        ([lbl, val]) =>
+          `<div class="debug-kpi-box"><span class="dbg-kpi-lbl">${lbl}</span><strong class="dbg-kpi-val">${val}</strong></div>`
+      )
+      .join("");
+
+    const rowsHtml = CLASS_NAMES.map((cls) => {
+      const m = d.per_class[cls] || {};
+      return `
+        <tr>
+          <td><span class="class-dot dot-${cls}"></span> ${escapeHtml(getClassDisplayName(cls, true))} (${cls})</td>
+          <td>${m.tp ?? 0}</td>
+          <td>${m.fp ?? 0}</td>
+          <td>${m.fn ?? 0}</td>
+          <td>${Number(m.precision || 0).toFixed(4)}</td>
+          <td>${Number(m.recall || 0).toFixed(4)}</td>
+          <td><strong>${Number(m.f1 || 0).toFixed(4)}</strong></td>
+          <td>${Number(m.mae || 0).toFixed(4)}</td>
+        </tr>
+      `;
+    }).join("");
+
+    perClassWrap.innerHTML = `
+      <table class="debug-class-table">
+        <thead>
+          <tr><th>Класс</th><th>TP</th><th>FP</th><th>FN</th><th>Precision</th><th>Recall</th><th>F1</th><th>MAE</th></tr>
+        </thead>
+        <tbody>${rowsHtml}</tbody>
+      </table>
+    `;
+    perClassWrap.classList.remove("hidden");
+
+    filterBar.innerHTML = [
+      ["all", `Все (${res.items.length})`],
+      ["errors", `С ошибками (${res.items.filter((i) => i.fp > 0 || i.fn > 0).length})`],
+      ["fp", `Ложные FP (${res.items.filter((i) => i.fp > 0).length})`],
+      ["fn", `Пропуски FN (${res.items.filter((i) => i.fn > 0).length})`],
+      ["clean", `Без ошибок (${res.items.filter((i) => i.fp === 0 && i.fn === 0).length})`],
+    ]
+      .map(
+        ([k, label], idx) =>
+          `<button type="button" class="filter-pill dbg-filter-btn${idx === 0 ? " active" : ""}" data-dbg-filter="${k}">${label}</button>`
+      )
+      .join("");
+  } else {
+    const d = res.data;
+    titleEl.textContent = `Пакетный прогон · ${d.total_images} фото (conf=${d.conf_threshold.toFixed(2)})`;
+    gtToggleWrap.classList.add("hidden");
+    perClassWrap.classList.add("hidden");
+
+    const kpis = [
+      ["Фото", String(d.total_images)],
+      ["Всего плодов", String(d.total_objects)],
+      ["Пустых кадров", String(d.empty_images)],
+      ["Яблоки", String(d.counts.apple || 0)],
+      ["Бананы", String(d.counts.banana || 0)],
+      ["Груши", String(d.counts.pear || 0)],
+      ["Апельсины", String(d.counts.orange || 0)],
+      ["Ср. время", `${d.avg_inference_ms.toFixed(1)} мс`],
+    ];
+    kpiGrid.innerHTML = kpis
+      .map(
+        ([lbl, val]) =>
+          `<div class="debug-kpi-box"><span class="dbg-kpi-lbl">${lbl}</span><strong class="dbg-kpi-val">${val}</strong></div>`
+      )
+      .join("");
+
+    filterBar.innerHTML = [
+      ["all", `Все (${res.items.length})`],
+      ["nonempty", `С фруктами (${res.items.filter((i) => i.total_count > 0).length})`],
+      ["empty", `Пустые (${res.items.filter((i) => i.total_count === 0).length})`],
+    ]
+      .map(
+        ([k, label], idx) =>
+          `<button type="button" class="filter-pill dbg-filter-btn${idx === 0 ? " active" : ""}" data-dbg-filter="${k}">${label}</button>`
+      )
+      .join("");
+  }
+
+  filterBar.querySelectorAll(".dbg-filter-btn").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      filterBar.querySelectorAll(".dbg-filter-btn").forEach((b) => b.classList.remove("active"));
+      btn.classList.add("active");
+      state.debugFilter = btn.dataset.dbgFilter;
+      renderDebugItemsList();
+    });
+  });
+
+  renderDebugItemsList();
+}
+
+async function runDebugJob() {
+  const { images } = summarizeQueuedDebugFiles();
+  if (!images) {
+    showToast("Добавьте хотя бы одно изображение JPEG или PNG", "error");
+    return;
+  }
+
+  const runBtn = document.getElementById("btn-debug-run");
+  const prevLabel = runBtn.textContent;
+  runBtn.disabled = true;
+  runBtn.textContent = "Обработка...";
+
+  try {
+    const formData = new FormData();
+    const isEval = state.debugMode === "eval";
+    const confRaw = Number(document.getElementById("debug-conf-input").value);
+    if (Number.isFinite(confRaw) && confRaw >= 0.01 && confRaw <= 0.99) {
+      formData.append("conf", String(confRaw));
+    }
+
+    if (isEval) {
+      const iouRaw = Number(document.getElementById("debug-iou-input").value);
+      if (Number.isFinite(iouRaw) && iouRaw >= 0.1 && iouRaw <= 0.95) {
+        formData.append("iou", String(iouRaw));
+      }
+      formData.append(
+        "treat_unlabeled_as_empty",
+        String(Boolean(document.getElementById("debug-unlabeled-empty").checked))
+      );
+      state.debugQueuedFiles.forEach((f) => formData.append("files", f, f.name));
+      const data = await fetchJson("/api/debug/evaluate", { method: "POST", body: formData });
+      state.debugResult = { mode: "eval", data, items: data.items || [] };
+      showToast(
+        `Проверка завершена: mAP50=${data.mAP50.toFixed(3)} · Macro F1=${data.macro_f1.toFixed(3)}`,
+        "success"
+      );
+    } else {
+      state.debugQueuedFiles
+        .filter((f) => isDebugImageName(f.name))
+        .forEach((f) => formData.append("files", f, f.name));
+      const data = await fetchJson("/api/debug/batch", { method: "POST", body: formData });
+      state.debugResult = { mode: "batch", data, items: data.items || [] };
+      showToast(
+        `Прогон завершён: ${data.total_images} фото, найдено ${data.total_objects} плодов`,
+        "success"
+      );
+    }
+    renderDebugSummary();
+  } catch (err) {
+    showToast(err.message || "Ошибка пакетной обработки", "error");
+  } finally {
+    runBtn.disabled = summarizeQueuedDebugFiles().images === 0;
+    runBtn.textContent = prevLabel;
   }
 }
 
@@ -1925,6 +2399,11 @@ function initUI() {
       highlightListRow(document.getElementById("modal-detections-list"), idx);
     },
     { useRussianLabels: false, showConfidence: true, alwaysShowIndexInLabels: false }
+  );
+  debugCanvas = new FruitCanvasRenderer(
+    document.getElementById("debug-canvas"),
+    null,
+    { useRussianLabels: true, showConfidence: true, alwaysShowIndexInLabels: true }
   );
 
   // Confidence toggle (default OFF)
@@ -2229,6 +2708,76 @@ function initUI() {
   window.addEventListener("resize", () => {
     if (analyzeCanvas && analyzeCanvas.image) analyzeCanvas.render();
     if (modalCanvas && modalCanvas.image && state.activeModalScene) modalCanvas.render();
+    if (debugCanvas && debugCanvas.image) debugCanvas.render();
+  });
+
+  // Debug & Batch Evaluation listeners
+  document.querySelectorAll(".debug-mode-btn").forEach((btn) => {
+    btn.addEventListener("click", () => setDebugMode(btn.dataset.debugMode));
+  });
+  const dbgFileInput = document.getElementById("debug-file-input");
+  const dbgDirInput = document.getElementById("debug-dir-input");
+  const dbgDropzone = document.getElementById("debug-dropzone");
+  document.getElementById("btn-debug-pick-files").addEventListener("click", (ev) => {
+    ev.stopPropagation();
+    dbgFileInput.click();
+  });
+  document.getElementById("btn-debug-pick-dir").addEventListener("click", (ev) => {
+    ev.stopPropagation();
+    dbgDirInput.click();
+  });
+  dbgFileInput.addEventListener("change", () => {
+    if (dbgFileInput.files && dbgFileInput.files.length) {
+      addDebugFiles(dbgFileInput.files);
+      dbgFileInput.value = "";
+    }
+  });
+  dbgDirInput.addEventListener("change", () => {
+    if (dbgDirInput.files && dbgDirInput.files.length) {
+      addDebugFiles(dbgDirInput.files);
+      dbgDirInput.value = "";
+    }
+  });
+  ["dragenter", "dragover"].forEach((evt) => {
+    dbgDropzone.addEventListener(evt, (ev) => {
+      ev.preventDefault();
+      dbgDropzone.classList.add("drag-over");
+    });
+  });
+  ["dragleave", "drop"].forEach((evt) => {
+    dbgDropzone.addEventListener(evt, (ev) => {
+      ev.preventDefault();
+      dbgDropzone.classList.remove("drag-over");
+    });
+  });
+  dbgDropzone.addEventListener("drop", (ev) => {
+    if (ev.dataTransfer && ev.dataTransfer.files && ev.dataTransfer.files.length) {
+      addDebugFiles(ev.dataTransfer.files);
+    }
+  });
+  document.getElementById("btn-debug-clear-queue").addEventListener("click", () => {
+    state.debugQueuedFiles = [];
+    state.debugResult = null;
+    document.getElementById("debug-results-wrap").classList.add("hidden");
+    renderDebugQueueUI();
+  });
+  document.getElementById("btn-debug-run").addEventListener("click", runDebugJob);
+  document.getElementById("btn-debug-export-counts").addEventListener("click", exportDebugCountsCsv);
+  document.getElementById("btn-debug-export-boxes").addEventListener("click", exportDebugBoxesCsv);
+  document.getElementById("btn-debug-export-json").addEventListener("click", exportDebugJson);
+
+  document.querySelectorAll(".debug-layer-btn").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      document.querySelectorAll(".debug-layer-btn").forEach((b) => b.classList.remove("active"));
+      btn.classList.add("active");
+      debugCanvas.setLayerMode(btn.dataset.layer);
+    });
+  });
+  document.getElementById("debug-toggle-conf").addEventListener("change", (ev) => {
+    debugCanvas.setShowConfidence(Boolean(ev.target.checked));
+  });
+  document.getElementById("debug-toggle-gt").addEventListener("change", (ev) => {
+    debugCanvas.setShowGtBoxes(Boolean(ev.target.checked));
   });
 
   document.addEventListener("keydown", (ev) => {
