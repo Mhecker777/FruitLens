@@ -9,48 +9,60 @@
       "usda_description": "Apples, raw, with skin",
       "per_100g": {
         "kcal": 52.0,
-        "protein_g": 0.26,
-        "fat_g": 0.17,
+        "protein_g": 0.3,
+        "fat_g": 0.2,
         "carbs_g": 13.8,
-        "fiber_g": 2.4
+        "fiber_g": 2.4,
+        "vitamin_c_mg": 4.6,
+        "potassium_mg": 107.0
       },
-      "average_fruit_grams": 182
+      "average_fruit_grams": 182,
+      "reference_area_cm2": 48.0
     },
     "banana": {
       "fdc_id": 173944,
       "usda_description": "Bananas, raw",
       "per_100g": {
         "kcal": 89.0,
-        "protein_g": 1.09,
-        "fat_g": 0.33,
+        "protein_g": 1.1,
+        "fat_g": 0.3,
         "carbs_g": 22.8,
-        "fiber_g": 2.6
+        "fiber_g": 2.6,
+        "vitamin_c_mg": 8.7,
+        "potassium_mg": 358.0
       },
-      "average_fruit_grams": 118
+      "average_fruit_grams": 118,
+      "reference_area_cm2": 63.0
     },
     "pear": {
       "fdc_id": 169118,
       "usda_description": "Pears, raw",
       "per_100g": {
         "kcal": 57.0,
-        "protein_g": 0.36,
-        "fat_g": 0.14,
+        "protein_g": 0.4,
+        "fat_g": 0.1,
         "carbs_g": 15.2,
-        "fiber_g": 3.1
+        "fiber_g": 3.1,
+        "vitamin_c_mg": 4.3,
+        "potassium_mg": 116.0
       },
-      "average_fruit_grams": 178
+      "average_fruit_grams": 178,
+      "reference_area_cm2": 49.0
     },
     "orange": {
       "fdc_id": 169097,
       "usda_description": "Oranges, raw, all commercial varieties",
       "per_100g": {
         "kcal": 47.0,
-        "protein_g": 0.94,
-        "fat_g": 0.12,
+        "protein_g": 0.9,
+        "fat_g": 0.1,
         "carbs_g": 11.8,
-        "fiber_g": 2.4
+        "fiber_g": 2.4,
+        "vitamin_c_mg": 53.2,
+        "potassium_mg": 181.0
       },
-      "average_fruit_grams": 131
+      "average_fruit_grams": 131,
+      "reference_area_cm2": 44.0
     }
   }
 }

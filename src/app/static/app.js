@@ -1,12 +1,39 @@
 "use strict";
 
 const CLASS_NAMES = ["apple", "banana", "pear", "orange"];
+const CLASS_LABELS_RU = {
+  apple: "Яблоко",
+  banana: "Банан",
+  pear: "Груша",
+  orange: "Апельсин",
+};
 const CLASS_COLORS = {
   apple: "#EF4444",
   banana: "#EAB308",
   pear: "#22C55E",
   orange: "#F97316",
 };
+
+function getClassDisplayName(clsName, russian = true) {
+  if (!russian) return clsName;
+  return CLASS_LABELS_RU[clsName] || clsName;
+}
+
+function fillRoundedRect(ctx, x, y, w, h, r) {
+  const radius = Math.min(r, w / 2, h / 2);
+  ctx.beginPath();
+  ctx.moveTo(x + radius, y);
+  ctx.lineTo(x + w - radius, y);
+  ctx.quadraticCurveTo(x + w, y, x + w, y + radius);
+  ctx.lineTo(x + w, y + h - radius);
+  ctx.quadraticCurveTo(x + w, y + h, x + w - radius, y + h);
+  ctx.lineTo(x + radius, y + h);
+  ctx.quadraticCurveTo(x, y + h, x, y + h - radius);
+  ctx.lineTo(x, y + radius);
+  ctx.quadraticCurveTo(x, y, x + radius, y);
+  ctx.closePath();
+  ctx.fill();
+}
 
 function escapeHtml(value) {
   return String(value ?? "")
@@ -38,14 +65,18 @@ function showToast(message, type = "info") {
 }
 
 class FruitCanvasRenderer {
-  constructor(canvas, onHoverIndexChange) {
+  constructor(canvas, onHoverIndexChange, options = {}) {
     this.canvas = canvas;
     this.ctx = canvas.getContext("2d");
     this.onHoverIndexChange = onHoverIndexChange || (() => {});
+    this.useRussianLabels = Boolean(options.useRussianLabels);
+    this.showConfidence = options.showConfidence !== undefined ? Boolean(options.showConfidence) : true;
+    this.alwaysShowIndexInLabels = Boolean(options.alwaysShowIndexInLabels);
     this.image = null;
     this.detections = [];
     this.layerMode = "boxes_labels";
     this.highlightedIndex = -1;
+    this.highlightedClass = null;
     this.scale = 1;
     this.offsetX = 0;
     this.offsetY = 0;
@@ -63,6 +94,7 @@ class FruitCanvasRenderer {
   load(imageUrl, detections) {
     this.detections = detections || [];
     this.highlightedIndex = -1;
+    this.highlightedClass = null;
     return new Promise((resolve, reject) => {
       const img = new Image();
       img.onload = () => {
@@ -80,9 +112,24 @@ class FruitCanvasRenderer {
     this.render();
   }
 
+  setShowConfidence(show) {
+    const next = Boolean(show);
+    if (this.showConfidence !== next) {
+      this.showConfidence = next;
+      this.render();
+    }
+  }
+
   setHighlightedIndex(idx) {
     if (this.highlightedIndex !== idx) {
       this.highlightedIndex = idx;
+      this.render();
+    }
+  }
+
+  setHighlightedClass(clsName) {
+    if (this.highlightedClass !== clsName) {
+      this.highlightedClass = clsName;
       this.render();
     }
   }
@@ -142,18 +189,31 @@ class FruitCanvasRenderer {
 
     if (this.layerMode === "original" || !this.detections.length) return;
 
-    const hasFocus = this.highlightedIndex >= 0;
+    const hasIndexFocus = this.highlightedIndex >= 0;
+    const hasClassFocus = Boolean(this.highlightedClass);
+    const hasFocus = hasIndexFocus || hasClassFocus;
+    const classTotals = {};
+    this.detections.forEach((d) => {
+      classTotals[d.class_name] = (classTotals[d.class_name] || 0) + 1;
+    });
+    const classRunning = {};
+    const showIndexBadges = this.detections.length > 1;
+
     this.detections.forEach((det, idx) => {
+      classRunning[det.class_name] = (classRunning[det.class_name] || 0) + 1;
+      const clsOrdinal = classRunning[det.class_name];
       const [rx1, ry1, rx2, ry2] = det.bbox_xyxy;
       const x1 = rx1 * scale;
       const y1 = ry1 * scale;
       const w = (rx2 - rx1) * scale;
       const h = (ry2 - ry1) * scale;
       const color = CLASS_COLORS[det.class_name] || "#2563EB";
-      const isFocused = idx === this.highlightedIndex;
+      const isFocused = hasIndexFocus
+        ? idx === this.highlightedIndex
+        : hasClassFocus && det.class_name === this.highlightedClass;
 
       ctx.save();
-      ctx.globalAlpha = hasFocus && !isFocused ? 0.32 : 1.0;
+      ctx.globalAlpha = hasFocus && !isFocused ? 0.25 : 1.0;
 
       // Dark outer stroke + class-colored bounding box
       ctx.lineWidth = isFocused ? 5 : 3.5;
@@ -170,20 +230,38 @@ class FruitCanvasRenderer {
       }
 
       if (this.layerMode === "boxes_labels") {
-        const label = `${det.class_name} · ${Math.round(det.confidence * 100)}%`;
+        const displayName = getClassDisplayName(det.class_name, this.useRussianLabels);
+        const showOrdinal = this.alwaysShowIndexInLabels || showIndexBadges;
+        const baseLabel = showOrdinal ? `${displayName} #${clsOrdinal}` : displayName;
+        const pct = Math.round(det.confidence * 100);
+        const label = this.showConfidence ? `${baseLabel} · ${pct}%` : baseLabel;
         ctx.font = "600 12px -apple-system, BlinkMacSystemFont, Segoe UI, sans-serif";
-        const padX = 7;
-        const boxH = 20;
+        const padX = 8;
+        const boxH = 21;
         const textW = ctx.measureText(label).width;
         const pillW = textW + padX * 2;
         const pillX = Math.max(0, Math.min(drawW - pillW, x1));
-        const pillY = y1 >= boxH + 3 ? y1 - boxH - 2 : y1 + 2;
+        const pillY = y1 >= boxH + 4 ? y1 - boxH - 3 : y1 + 3;
 
         ctx.fillStyle = color;
-        ctx.fillRect(pillX, pillY, pillW, boxH);
+        fillRoundedRect(ctx, pillX, pillY, pillW, boxH, 6);
         ctx.fillStyle = "#FFFFFF";
         ctx.textBaseline = "middle";
         ctx.fillText(label, pillX + padX, pillY + boxH / 2 + 0.5);
+      } else if (this.layerMode === "boxes" && showIndexBadges) {
+        const tag = `#${clsOrdinal}`;
+        ctx.font = "700 11px -apple-system, BlinkMacSystemFont, Segoe UI, sans-serif";
+        const padX = 5;
+        const boxH = 17;
+        const textW = ctx.measureText(tag).width;
+        const pillW = textW + padX * 2;
+        const pillX = Math.max(0, Math.min(drawW - pillW, x1));
+        const pillY = Math.max(0, y1);
+        ctx.fillStyle = color;
+        fillRoundedRect(ctx, pillX, pillY, pillW, boxH, 5);
+        ctx.fillStyle = "#FFFFFF";
+        ctx.textBaseline = "middle";
+        ctx.fillText(tag, pillX + padX, pillY + boxH / 2 + 0.5);
       }
 
       ctx.restore();
@@ -196,12 +274,31 @@ const state = {
   nutritionRef: null,
   currentAnalyze: null,
   portionGrams: {},
+  detectedCalibers: {},
+  manuallyEditedClasses: new Set(),
+  caliberScale: 1.0,
+  showConfidence: false,
+  activeClassFilter: null,
   selectedIds: new Set(),
   historyFilterFruit: "",
   historyQuery: "",
+  historySort: "newest",
   historyItems: [],
   activeModalScene: null,
 };
+
+function scaleToCaliberKey(scale) {
+  if (scale < 0.88) return "small";
+  if (scale > 1.12) return "large";
+  return "medium";
+}
+
+function formatCaliberBadge(caliberKey, count) {
+  const plural = Number(count) !== 1;
+  if (caliberKey === "small") return plural ? "Мелкие" : "Мелкий";
+  if (caliberKey === "large") return plural ? "Крупные" : "Крупный";
+  return plural ? "Средние" : "Средний";
+}
 
 let analyzeCanvas = null;
 let modalCanvas = null;
@@ -225,67 +322,81 @@ async function fetchJson(url, options) {
 async function loadHealth() {
   try {
     const h = await fetchJson("/api/health");
-    const dot = document.getElementById("health-dot");
-    const txt = document.getElementById("tech-badge-text");
     const badge = document.getElementById("history-count-badge");
-
-    dot.className = `status-dot ${h.status === "ok" ? "ok" : "degraded"}`;
-    const confStr = Number(h.conf_threshold).toFixed(2);
-    txt.textContent = `${h.model_name} · conf ${confStr} · ${h.device}`;
-    badge.textContent = String(h.saved_scenes_count ?? 0);
+    if (badge) {
+      badge.textContent = String(h.saved_scenes_count ?? 0);
+    }
   } catch {
-    document.getElementById("tech-badge-text").textContent = "API недоступен";
+    /* ignore transient health errors in header */
   }
 }
 
 async function loadNutritionReference() {
   state.nutritionRef = await fetchJson("/api/nutrition/reference");
-  const caption = document.getElementById("usda-source-caption");
-  const fdcIds = CLASS_NAMES.map(
-    (name) => `${name} #${state.nutritionRef.items[name].fdc_id}`
-  ).join(", ");
-  caption.textContent = `Источник: ${state.nutritionRef.source} (${fdcIds}) · База расчёта: на ${state.nutritionRef.basis_grams} г`;
+  const tooltipText = `Источник: USDA FoodData Central · База расчёта: ${state.nutritionRef.basis_grams} г`;
+  const tooltipEl = document.getElementById("usda-tooltip");
+  const infoBtn = document.getElementById("btn-usda-info");
+  if (tooltipEl) tooltipEl.textContent = tooltipText;
+  if (infoBtn) infoBtn.title = tooltipText;
 }
 
-function highlightListRow(listEl, idx) {
+function highlightListRow(listEl, idx, activeClass = null) {
   listEl.querySelectorAll(".detection-row").forEach((el) => {
-    el.classList.toggle("highlighted", Number(el.dataset.index) === idx);
+    const rowIdx = Number(el.dataset.index);
+    const rowCls = el.dataset.className;
+    const match = idx >= 0 ? rowIdx === idx : Boolean(activeClass && rowCls === activeClass);
+    el.classList.toggle("highlighted", match);
   });
 }
 
-function renderDetectionsList(listEl, detections, renderer) {
+function renderDetectionsList(listEl, detections, renderer, options = {}) {
+  const { russianLabels = false, showConfidence = true, showCoords = true } = options;
   if (!detections.length) {
-    listEl.innerHTML = '<li class="detections-empty">Объекты не обнаружены (0 рамок).</li>';
+    listEl.innerHTML = '<li class="detections-empty">Объекты не обнаружены.</li>';
     return;
   }
+  const classRunning = {};
   listEl.innerHTML = detections
     .map((det, idx) => {
-      const [x1, y1, x2, y2] = det.bbox_xyxy.map((v) => Math.round(v));
+      classRunning[det.class_name] = (classRunning[det.class_name] || 0) + 1;
+      const clsOrd = classRunning[det.class_name];
+      const displayName = getClassDisplayName(det.class_name, russianLabels);
       const pct = Math.round(det.confidence * 100);
+      const confHtml = showConfidence ? `<span class="detection-conf"> · ${pct}%</span>` : "";
+      let coordsHtml = "";
+      if (showCoords) {
+        const [x1, y1, x2, y2] = det.bbox_xyxy.map((v) => Math.round(v));
+        coordsHtml = `<span class="detection-coords">[${x1}, ${y1}, ${x2}, ${y2}]</span>`;
+      }
       return `
-        <li class="detection-row" data-index="${idx}">
+        <li class="detection-row" data-index="${idx}" data-class-name="${escapeHtml(det.class_name)}">
           <span class="detection-row-left">
             <span class="class-dot dot-${escapeHtml(det.class_name)}"></span>
-            <span>#${idx + 1} ${escapeHtml(det.class_name)} · ${pct}%</span>
+            <span>#${clsOrd} ${escapeHtml(displayName)}${confHtml}</span>
           </span>
-          <span class="detection-coords">[${x1}, ${y1}, ${x2}, ${y2}]</span>
+          ${coordsHtml}
         </li>
       `;
     })
     .join("");
 
+  if (listEl.id === "detections-list" && state.activeClassFilter) {
+    highlightListRow(listEl, -1, state.activeClassFilter);
+  }
+
   listEl.querySelectorAll(".detection-row").forEach((row) => {
     const idx = Number(row.dataset.index);
     row.addEventListener("mouseenter", () => {
-      highlightListRow(listEl, idx);
+      highlightListRow(listEl, idx, state.activeClassFilter);
       renderer.setHighlightedIndex(idx);
     });
     row.addEventListener("mouseleave", () => {
-      highlightListRow(listEl, -1);
+      const clsFilter = listEl.id === "detections-list" ? state.activeClassFilter : null;
+      highlightListRow(listEl, -1, clsFilter);
       renderer.setHighlightedIndex(-1);
     });
     row.addEventListener("click", () => {
-      highlightListRow(listEl, idx);
+      highlightListRow(listEl, idx, state.activeClassFilter);
       renderer.setHighlightedIndex(idx);
     });
   });
@@ -301,6 +412,8 @@ function computeNutritionClient(portionGramsMap) {
   let totalFat = 0;
   let totalCarbs = 0;
   let totalFiber = 0;
+  let totalVitC = 0;
+  let totalPotassium = 0;
 
   for (const cls of CLASS_NAMES) {
     if (!(cls in portionGramsMap)) continue;
@@ -308,6 +421,8 @@ function computeNutritionClient(portionGramsMap) {
     const grams = Number.isFinite(rawVal) && rawVal >= 0 ? rawVal : 0;
     const entry = ref.items[cls];
     const factor = grams / ref.basis_grams;
+    const vitCPer100 = Number(entry.per_100g.vitamin_c_mg || 0);
+    const potassiumPer100 = Number(entry.per_100g.potassium_mg || 0);
     const item = {
       grams,
       kcal: Math.round(entry.per_100g.kcal * factor * 10) / 10,
@@ -315,6 +430,8 @@ function computeNutritionClient(portionGramsMap) {
       fat_g: Math.round(entry.per_100g.fat_g * factor * 100) / 100,
       carbs_g: Math.round(entry.per_100g.carbs_g * factor * 10) / 10,
       fiber_g: Math.round(entry.per_100g.fiber_g * factor * 10) / 10,
+      vitamin_c_mg: Math.round(vitCPer100 * factor * 10) / 10,
+      potassium_mg: Math.round(potassiumPer100 * factor * 10) / 10,
     };
     items[cls] = item;
     totalMass += grams;
@@ -323,6 +440,8 @@ function computeNutritionClient(portionGramsMap) {
     totalFat += item.fat_g;
     totalCarbs += item.carbs_g;
     totalFiber += item.fiber_g;
+    totalVitC += item.vitamin_c_mg;
+    totalPotassium += item.potassium_mg;
   }
 
   return {
@@ -333,7 +452,21 @@ function computeNutritionClient(portionGramsMap) {
     total_fat_g: Math.round(totalFat * 100) / 100,
     total_carbs_g: Math.round(totalCarbs * 10) / 10,
     total_fiber_g: Math.round(totalFiber * 10) / 10,
+    total_vitamin_c_mg: Math.round(totalVitC * 10) / 10,
+    total_potassium_mg: Math.round(totalPotassium * 10) / 10,
   };
+}
+
+function updateClassCaliberTag(cls, grams) {
+  const tagEl = document.getElementById(`caliber-tag-${cls}`);
+  if (!tagEl || !state.currentAnalyze || !state.nutritionRef) return;
+  const count = state.currentAnalyze.counts[cls] || 0;
+  if (count <= 0) return;
+  const avgGrams = Number(state.nutritionRef.items[cls].average_fruit_grams || 100);
+  const ratio = grams / Math.max(1e-6, count * avgGrams);
+  const key = scaleToCaliberKey(ratio);
+  state.detectedCalibers[cls] = key;
+  tagEl.textContent = `· ${formatCaliberBadge(key, count)}`;
 }
 
 function updateNutritionTotalsUI() {
@@ -342,56 +475,142 @@ function updateNutritionTotalsUI() {
   for (const [cls, vals] of Object.entries(calc.items)) {
     const macroEl = document.getElementById(`macros-${cls}`);
     if (macroEl) {
-      macroEl.innerHTML = `
-        <span>Ккал: <strong>${vals.kcal.toFixed(1)}</strong></span>
-        <span>Б: <strong>${vals.protein_g.toFixed(2)} г</strong></span>
-        <span>Ж: <strong>${vals.fat_g.toFixed(2)} г</strong></span>
-        <span>У: <strong>${vals.carbs_g.toFixed(1)} г</strong></span>
-        <span>Клетч.: <strong>${vals.fiber_g.toFixed(1)} г</strong></span>
+      macroEl.textContent =
+        `${Math.round(vals.kcal)} ккал · ` +
+        `Б ${vals.protein_g.toFixed(1)} г · ` +
+        `Ж ${vals.fat_g.toFixed(1)} г · ` +
+        `У ${vals.carbs_g.toFixed(1)} г`;
+    }
+    const vitEl = document.getElementById(`vitamins-${cls}`);
+    if (vitEl) {
+      vitEl.innerHTML = `
+        <span class="vit-badge">Клетчатка ${vals.fiber_g.toFixed(1)} г</span>
+        <span class="vit-badge">Витамин C ${Math.round(vals.vitamin_c_mg)} мг</span>
+        <span class="vit-badge">Калий ${Math.round(vals.potassium_mg)} мг</span>
       `;
     }
   }
-  document.getElementById("total-mass-g").textContent = `${calc.total_mass_g} г`;
-  document.getElementById("total-kcal").textContent = calc.total_kcal.toFixed(1);
-  document.getElementById("total-protein-g").textContent = `${calc.total_protein_g.toFixed(2)} г`;
-  document.getElementById("total-fat-g").textContent = `${calc.total_fat_g.toFixed(2)} г`;
+  const roundedMass = Math.round(calc.total_mass_g * 10) / 10;
+  document.getElementById("total-mass-g").textContent = String(roundedMass);
+  document.getElementById("total-kcal").textContent = String(Math.round(calc.total_kcal));
+  document.getElementById("total-protein-g").textContent = `${calc.total_protein_g.toFixed(1)} г`;
+  document.getElementById("total-fat-g").textContent = `${calc.total_fat_g.toFixed(1)} г`;
   document.getElementById("total-carbs-g").textContent = `${calc.total_carbs_g.toFixed(1)} г`;
   document.getElementById("total-fiber-g").textContent = `${calc.total_fiber_g.toFixed(1)} г`;
+  const vitcEl = document.getElementById("total-vitc-mg");
+  const potEl = document.getElementById("total-potassium-mg");
+  if (vitcEl) vitcEl.textContent = `${Math.round(calc.total_vitamin_c_mg)} мг`;
+  if (potEl) potEl.textContent = `${Math.round(calc.total_potassium_mg)} мг`;
+
+  // Macro energy balance bar (4 kcal/g P, 9 kcal/g F, 4 kcal/g C)
+  const pKcal = calc.total_protein_g * 4;
+  const fKcal = calc.total_fat_g * 9;
+  const cKcal = calc.total_carbs_g * 4;
+  const macroSum = pKcal + fKcal + cKcal;
+  let pPct = 0;
+  let fPct = 0;
+  let cPct = 0;
+  if (macroSum > 0) {
+    pPct = Math.round((pKcal / macroSum) * 100);
+    fPct = Math.round((fKcal / macroSum) * 100);
+    cPct = Math.max(0, 100 - pPct - fPct);
+  }
+  document.getElementById("macro-balance-text").textContent = `Б ${pPct}% · Ж ${fPct}% · У ${cPct}%`;
+  document.getElementById("macro-bar-p").style.width = `${pPct}%`;
+  document.getElementById("macro-bar-f").style.width = `${fPct}%`;
+  document.getElementById("macro-bar-c").style.width = `${cPct}%`;
 }
 
-function renderNutritionEditor(counts) {
-  const container = document.getElementById("nutrition-rows");
+function getSuggestedGrams(cls, count) {
   const ref = state.nutritionRef;
+  if (!ref || !ref.items[cls]) return 0;
+  return Math.max(0, Math.round(count * Number(ref.items[cls].average_fruit_grams) * state.caliberScale));
+}
+
+function setClassMassValue(cls, grams) {
+  const clean = Math.max(0, Math.round(Number(grams) * 10) / 10);
+  const input = document.getElementById(`mass-input-${cls}`);
+  if (input) input.value = String(clean);
+  state.portionGrams[cls] = clean;
+  updateClassCaliberTag(cls, clean);
+}
+
+function recalculateUneditedClasses() {
+  if (!state.currentAnalyze || !state.nutritionRef) return;
+  const counts = state.currentAnalyze.counts || {};
+  CLASS_NAMES.forEach((cls) => {
+    const count = counts[cls] || 0;
+    if (count > 0 && !state.manuallyEditedClasses.has(cls)) {
+      setClassMassValue(cls, getSuggestedGrams(cls, count));
+    }
+  });
+  updateNutritionTotalsUI();
+}
+
+function renderNutritionEditor(counts, estimatedPortionGrams = null, estimatedCalibers = null) {
+  const container = document.getElementById("nutrition-rows");
   state.portionGrams = {};
+  state.detectedCalibers = {};
+  state.manuallyEditedClasses = new Set();
 
   const detectedClasses = CLASS_NAMES.filter((cls) => (counts[cls] || 0) > 0);
+  const resetMediumBtn = document.getElementById("btn-reset-medium");
+  const copyBtn = document.getElementById("btn-copy-summary");
+  resetMediumBtn.disabled = detectedClasses.length === 0;
+  copyBtn.disabled = !state.currentAnalyze;
+
   if (!detectedClasses.length) {
     container.innerHTML =
-      '<p class="muted-placeholder">Объекты не обнаружены — КБЖУ сцены равно 0.</p>';
+      '<p class="muted-placeholder">Фрукты не обнаружены — КБЖУ сцены равно 0.</p>';
     updateNutritionTotalsUI();
     return;
   }
 
+  // Highlight segmented caliber button corresponding to dominant/median auto-estimate
+  const scaleMap = { small: 0.75, medium: 1, large: 1.25 };
+  let activeScale = 1;
+  if (estimatedCalibers && detectedClasses.length) {
+    const calList = detectedClasses.map((c) => estimatedCalibers[c] || "medium");
+    const firstCal = calList[0];
+    if (calList.every((c) => c === firstCal) && firstCal in scaleMap) {
+      activeScale = scaleMap[firstCal];
+    }
+  }
+  state.caliberScale = activeScale;
+  document.querySelectorAll(".caliber-btn").forEach((btn) => {
+    btn.classList.toggle("active", Number(btn.dataset.scale) === activeScale);
+  });
+
   container.innerHTML = detectedClasses
     .map((cls) => {
       const count = counts[cls];
-      const entry = ref.items[cls];
-      const avgGrams = Math.round(entry.average_fruit_grams);
-      const suggested = count * avgGrams;
-      state.portionGrams[cls] = 0;
+      const estRaw =
+        estimatedPortionGrams && estimatedPortionGrams[cls] != null
+          ? Number(estimatedPortionGrams[cls])
+          : getSuggestedGrams(cls, count);
+      const initialGrams = Math.max(0, Math.round(estRaw));
+      const avgGrams = Number(state.nutritionRef.items[cls].average_fruit_grams || 100);
+      const estCalKey =
+        (estimatedCalibers && estimatedCalibers[cls]) ||
+        scaleToCaliberKey(initialGrams / Math.max(1e-6, count * avgGrams));
+      state.detectedCalibers[cls] = estCalKey;
+      state.portionGrams[cls] = initialGrams;
+      const displayName = getClassDisplayName(cls, true);
+      const caliberBadgeText = formatCaliberBadge(estCalKey, count);
 
       return `
         <div class="nutrition-item">
           <div class="ni-head">
             <span class="ni-title">
               <span class="class-dot dot-${cls}"></span>
-              ${cls} (${count} шт.)
+              <span>${escapeHtml(displayName)}</span>
+              <span class="ni-count">· ${count} шт.</span>
+              <span class="ni-caliber" id="caliber-tag-${cls}">· ${escapeHtml(caliberBadgeText)}</span>
             </span>
-            <span class="ni-fdc">FDC #${entry.fdc_id} · ${escapeHtml(entry.usda_description)}</span>
           </div>
           <div class="ni-controls">
-            <label class="mass-input-wrap">
-              <span>Масса порции (г):</span>
+            <label class="mass-input-wrap" for="mass-input-${cls}">
+              <span class="mass-label">Масса (г)</span>
               <input
                 type="number"
                 class="mass-input"
@@ -399,19 +618,16 @@ function renderNutritionEditor(counts) {
                 data-fruit="${cls}"
                 min="0"
                 step="1"
-                value="0"
+                value="${initialGrams}"
               />
             </label>
-            <button
-              type="button"
-              class="btn btn-secondary btn-xs btn-usda-hint"
-              data-fruit="${cls}"
-              data-suggested="${suggested}"
-            >
-              Ориентир USDA (${count} × ${avgGrams} г)
-            </button>
+            <div class="step-btn-group">
+              <button type="button" class="btn-step" data-fruit="${cls}" data-delta="-10">−10 г</button>
+              <button type="button" class="btn-step" data-fruit="${cls}" data-delta="10">+10 г</button>
+            </div>
           </div>
           <div class="ni-macros" id="macros-${cls}"></div>
+          <div class="ni-vitamins" id="vitamins-${cls}"></div>
         </div>
       `;
     })
@@ -420,30 +636,104 @@ function renderNutritionEditor(counts) {
   container.querySelectorAll(".mass-input").forEach((input) => {
     input.addEventListener("input", () => {
       const cls = input.dataset.fruit;
+      state.manuallyEditedClasses.add(cls);
+      if (input.value.trim() === "") {
+        state.portionGrams[cls] = 0;
+        updateClassCaliberTag(cls, 0);
+        updateNutritionTotalsUI();
+        return;
+      }
       let val = Number(input.value);
       if (!Number.isFinite(val) || val < 0) {
         val = 0;
         input.value = "0";
       }
       state.portionGrams[cls] = val;
+      updateClassCaliberTag(cls, val);
       updateNutritionTotalsUI();
     });
-  });
-
-  container.querySelectorAll(".btn-usda-hint").forEach((btn) => {
-    btn.addEventListener("click", () => {
-      const cls = btn.dataset.fruit;
-      const suggested = Number(btn.dataset.suggested);
-      const input = document.getElementById(`mass-input-${cls}`);
-      if (input) {
-        input.value = String(suggested);
-        state.portionGrams[cls] = suggested;
+    input.addEventListener("blur", () => {
+      const cls = input.dataset.fruit;
+      if (input.value.trim() === "") {
+        input.value = "0";
+        state.portionGrams[cls] = 0;
+        updateClassCaliberTag(cls, 0);
         updateNutritionTotalsUI();
       }
     });
   });
 
+  container.querySelectorAll(".btn-step").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const cls = btn.dataset.fruit;
+      const delta = Number(btn.dataset.delta);
+      const current = Number(state.portionGrams[cls] || 0);
+      state.manuallyEditedClasses.add(cls);
+      setClassMassValue(cls, Math.max(0, current + delta));
+      updateNutritionTotalsUI();
+    });
+  });
+
   updateNutritionTotalsUI();
+}
+
+function applyClassFilter(clsName) {
+  if (!state.currentAnalyze) return;
+  const next = state.activeClassFilter === clsName ? null : clsName;
+  state.activeClassFilter = next;
+
+  document.querySelectorAll(".fruit-counter-card").forEach((card) => {
+    const isActive = card.dataset.fruit === next;
+    card.classList.toggle("active", isActive);
+    card.setAttribute("aria-pressed", String(isActive));
+  });
+
+  const filterBar = document.getElementById("class-filter-bar");
+  const filterNameEl = document.getElementById("class-filter-name");
+  if (next) {
+    filterNameEl.textContent = getClassDisplayName(next, true);
+    filterBar.classList.remove("hidden");
+  } else {
+    filterBar.classList.add("hidden");
+  }
+
+  analyzeCanvas.setHighlightedClass(next);
+  highlightListRow(document.getElementById("detections-list"), -1, next);
+}
+
+async function copyNutritionSummary() {
+  if (!state.currentAnalyze || !state.nutritionRef) return;
+  const calc = computeNutritionClient(state.portionGrams);
+  const counts = state.currentAnalyze.counts || {};
+  const fruitsText = CLASS_NAMES.filter((c) => (counts[c] || 0) > 0)
+    .map((c) => `${getClassDisplayName(c, true)}: ${counts[c]} шт. (${state.portionGrams[c] || 0} г)`)
+    .join(", ");
+
+  const lines = [
+    `FruitLens — Сводка анализа (${state.currentAnalyze.original_filename})`,
+    `Объекты (${state.currentAnalyze.total_count}): ${fruitsText || "не обнаружены"}`,
+    `Итого: ${calc.total_mass_g} г | ${calc.total_kcal.toFixed(1)} ккал | Б: ${calc.total_protein_g.toFixed(1)} г | Ж: ${calc.total_fat_g.toFixed(1)} г | У: ${calc.total_carbs_g.toFixed(1)} г | Клетчатка: ${calc.total_fiber_g.toFixed(1)} г | Витамин C: ${Math.round(calc.total_vitamin_c_mg)} мг | Калий: ${Math.round(calc.total_potassium_mg)} мг`,
+    `Источник: ${state.nutritionRef.source} (база: на ${state.nutritionRef.basis_grams} г)`,
+  ];
+  const text = lines.join("\n");
+
+  try {
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      await navigator.clipboard.writeText(text);
+    } else {
+      const ta = document.createElement("textarea");
+      ta.value = text;
+      ta.style.position = "fixed";
+      ta.style.opacity = "0";
+      document.body.appendChild(ta);
+      ta.select();
+      document.execCommand("copy");
+      ta.remove();
+    }
+    showToast("Сводка КБЖУ скопирована в буфер обмена", "success");
+  } catch {
+    showToast("Не удалось скопировать сводку", "error");
+  }
 }
 
 async function handleAnalyzeFile(file) {
@@ -459,22 +749,31 @@ async function handleAnalyzeFile(file) {
   overlay.classList.remove("hidden");
 
   try {
+    if (!state.nutritionRef) {
+      await loadNutritionReference();
+    }
+
     const formData = new FormData();
     formData.append("file", file);
     const data = await fetchJson("/api/analyze", { method: "POST", body: formData });
     state.currentAnalyze = data;
+    state.activeClassFilter = null;
+    document.querySelectorAll(".fruit-counter-card").forEach((card) => {
+      card.classList.remove("active");
+      card.setAttribute("aria-pressed", "false");
+    });
+    document.getElementById("class-filter-bar").classList.add("hidden");
 
+    analyzeCanvas.setShowConfidence(state.showConfidence);
     await analyzeCanvas.load(data.preview_url, data.detections);
 
     document.getElementById("image-meta-bar").classList.remove("hidden");
     document.getElementById("meta-filename").textContent = data.original_filename;
-    document.getElementById("meta-resolution").textContent = `${data.width} × ${data.height} px`;
 
     CLASS_NAMES.forEach((cls) => {
       document.getElementById(`count-${cls}`).textContent = String(data.counts[cls] || 0);
     });
     document.getElementById("badge-total-count").textContent = `Всего: ${data.total_count}`;
-    document.getElementById("badge-latency").textContent = `${data.inference_ms.toFixed(1)} мс`;
     document.getElementById("detections-summary-count").textContent = String(data.detections.length);
 
     document
@@ -484,9 +783,14 @@ async function handleAnalyzeFile(file) {
     renderDetectionsList(
       document.getElementById("detections-list"),
       data.detections,
-      analyzeCanvas
+      analyzeCanvas,
+      { russianLabels: true, showConfidence: state.showConfidence, showCoords: false }
     );
-    renderNutritionEditor(data.counts);
+    renderNutritionEditor(
+      data.counts,
+      data.estimated_portion_grams || null,
+      data.estimated_calibers || null
+    );
 
     document.getElementById("scene-note").disabled = false;
     document.getElementById("btn-save-scene").disabled = false;
@@ -503,6 +807,25 @@ async function handleAnalyzeFile(file) {
   }
 }
 
+function collectCurrentPortionGrams() {
+  const result = {};
+  if (!state.currentAnalyze) return result;
+  const counts = state.currentAnalyze.counts || {};
+  CLASS_NAMES.forEach((cls) => {
+    const input = document.getElementById(`mass-input-${cls}`);
+    if (input) {
+      const raw = Number(input.value);
+      const val = Number.isFinite(raw) && raw >= 0 ? Math.round(raw * 100) / 100 : 0;
+      result[cls] = val;
+      state.portionGrams[cls] = val;
+    } else if ((counts[cls] || 0) > 0) {
+      const fallback = Number(state.portionGrams[cls] ?? getSuggestedGrams(cls, counts[cls]));
+      result[cls] = Number.isFinite(fallback) && fallback >= 0 ? fallback : 0;
+    }
+  });
+  return result;
+}
+
 async function handleSaveScene() {
   if (!state.currentAnalyze) return;
   const saveBtn = document.getElementById("btn-save-scene");
@@ -510,19 +833,20 @@ async function handleSaveScene() {
   saveBtn.disabled = true;
 
   try {
+    const portionPayload = collectCurrentPortionGrams();
     const saved = await fetchJson("/api/scenes", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         upload_id: state.currentAnalyze.upload_id,
         note: noteInput.value.trim(),
-        portion_grams: state.portionGrams,
+        portion_grams: portionPayload,
       }),
     });
     noteInput.value = "";
     state.currentAnalyze = null;
-    showToast(`Сцена ${saved.id} сохранена в историю`, "success");
-    await Promise.all([loadHealth(), loadHistory()]);
+    showToast(`Сцена сохранена в дневник (${Math.round(saved.total_kcal || 0)} ккал)`, "success");
+    await Promise.all([loadHealth(), loadTodayDiary(), loadHistory()]);
   } catch (err) {
     saveBtn.disabled = false;
     showToast(err.message || "Не удалось сохранить сцену", "error");
@@ -541,22 +865,96 @@ function updateSelectedUI() {
     state.historyItems.every((item) => state.selectedIds.has(item.id));
 }
 
-async function loadHistory() {
-  const params = new URLSearchParams();
-  if (state.historyFilterFruit) params.set("fruit", state.historyFilterFruit);
-  if (state.historyQuery.trim()) params.set("q", state.historyQuery.trim());
-  params.set("limit", "100");
+function sortHistoryItems(items, sortMode) {
+  const copy = [...items];
+  if (sortMode === "oldest") {
+    copy.sort((a, b) => String(a.created_at).localeCompare(String(b.created_at)));
+  } else if (sortMode === "most_objects") {
+    copy.sort(
+      (a, b) =>
+        (b.total_count || 0) - (a.total_count || 0) ||
+        String(b.created_at).localeCompare(String(a.created_at))
+    );
+  } else if (sortMode === "most_kcal") {
+    copy.sort(
+      (a, b) =>
+        (Number(b.total_kcal) || 0) - (Number(a.total_kcal) || 0) ||
+        String(b.created_at).localeCompare(String(a.created_at))
+    );
+  } else {
+    copy.sort((a, b) => String(b.created_at).localeCompare(String(a.created_at)));
+  }
+  return copy;
+}
 
-  const data = await fetchJson(`/api/scenes?${params.toString()}`);
-  state.historyItems = data.items || [];
+function formatDiaryNumber(val, decimals = 0) {
+  const n = Number(val) || 0;
+  if (decimals === 0) return String(Math.round(n));
+  const rounded = Math.round(n * 10) / 10;
+  return Number.isInteger(rounded) ? String(rounded) : rounded.toFixed(1);
+}
 
-  const validIds = new Set(state.historyItems.map((i) => i.id));
-  state.selectedIds = new Set([...state.selectedIds].filter((id) => validIds.has(id)));
+function updateDiaryMetricUI(prefix, metric, unit, decimals = 0) {
+  const valEl = document.getElementById(`diary-${prefix}-value`);
+  const badgeEl = document.getElementById(`diary-${prefix}-badge`);
+  const barEl = document.getElementById(`diary-${prefix}-bar`);
+  if (!valEl || !barEl) return;
 
+  const currentStr = formatDiaryNumber(metric.current, decimals);
+  const targetStr = formatDiaryNumber(metric.target, 0);
+  const pct = Math.max(0, Number(metric.percent) || 0);
+  const achieved = Boolean(metric.achieved);
+
+  valEl.textContent = `${currentStr} / ${targetStr} ${unit} (${pct}%)`;
+  barEl.style.width = `${Math.min(100, pct)}%`;
+  barEl.classList.toggle("achieved", achieved);
+  if (badgeEl) {
+    badgeEl.classList.toggle("hidden", !achieved);
+  }
+}
+
+async function loadTodayDiary() {
+  try {
+    const tzOffsetMinutes = -new Date().getTimezoneOffset();
+    const diary = await fetchJson(
+      `/api/diary/today?tz_offset_minutes=${encodeURIComponent(tzOffsetMinutes)}`
+    );
+    const metaEl = document.getElementById("diary-today-meta");
+    const mealsEl = document.getElementById("diary-meals-pill");
+    const recEl = document.getElementById("diary-recommendation");
+
+    if (metaEl) {
+      const formattedDate = formatDate(`${diary.date}T12:00:00`).split(",")[0];
+      metaEl.textContent = `${formattedDate} · Масса порций за день: ${formatDiaryNumber(diary.total_mass_g, 0)} г`;
+    }
+    if (mealsEl) {
+      mealsEl.textContent = `Приёмов пищи: ${diary.scenes_count}`;
+    }
+    updateDiaryMetricUI("kcal", diary.kcal, "ккал", 0);
+    updateDiaryMetricUI("vitc", diary.vitamin_c_mg, "мг", 0);
+    updateDiaryMetricUI("potassium", diary.potassium_mg, "мг", 0);
+    updateDiaryMetricUI("fiber", diary.fiber_g, "г", 1);
+
+    if (recEl) {
+      recEl.textContent = diary.recommendation;
+    }
+  } catch {
+    /* keep UI resilient if diary endpoint fails transiently */
+  }
+}
+
+function renderHistoryGrid() {
+  const sorted = sortHistoryItems(state.historyItems, state.historySort);
   const grid = document.getElementById("history-grid");
   const emptyEl = document.getElementById("history-empty");
 
-  if (!state.historyItems.length) {
+  const sumFruits = sorted.reduce((acc, it) => acc + (Number(it.total_count) || 0), 0);
+  const sumKcal = sorted.reduce((acc, it) => acc + (Number(it.total_kcal) || 0), 0);
+  document.getElementById("hist-sum-scenes").textContent = String(sorted.length);
+  document.getElementById("hist-sum-fruits").textContent = String(sumFruits);
+  document.getElementById("hist-sum-kcal").textContent = String(Math.round(sumKcal));
+
+  if (!sorted.length) {
     grid.innerHTML = "";
     emptyEl.classList.remove("hidden");
     updateSelectedUI();
@@ -564,14 +962,17 @@ async function loadHistory() {
   }
 
   emptyEl.classList.add("hidden");
-  grid.innerHTML = state.historyItems
+  grid.innerHTML = sorted
     .map((item) => {
       const checked = state.selectedIds.has(item.id) ? "checked" : "";
-      const kcalLabel = item.total_kcal != null ? `${Number(item.total_kcal).toFixed(1)} ккал` : "0 ккал";
+      const kcalVal = Math.round(Number(item.total_kcal) || 0);
+      const kcalLabel = `${kcalVal} ккал`;
+      const massVal = Math.round(Number(item.total_mass_g) || 0);
+      const massHtml = `<span class="scene-mass-meta">Порция: ${massVal} г</span>`;
       const pills = CLASS_NAMES.filter((c) => (item.counts[c] || 0) > 0)
         .map(
           (c) =>
-            `<span class="mini-pill"><span class="class-dot dot-${c}"></span>${c}: ${item.counts[c]}</span>`
+            `<span class="mini-pill"><span class="class-dot dot-${c}"></span>${getClassDisplayName(c, true)}: ${item.counts[c]}</span>`
         )
         .join("");
       const pillsHtml = pills || '<span class="mini-pill">0 объектов</span>';
@@ -584,7 +985,10 @@ async function loadHistory() {
             <span class="scene-kcal-tag">${kcalLabel}</span>
           </div>
           <div class="scene-card-body">
-            <div class="scene-date">${escapeHtml(formatDate(item.created_at))}</div>
+            <div class="scene-card-top-meta">
+              <span class="scene-date">${escapeHtml(formatDate(item.created_at))}</span>
+              ${massHtml}
+            </div>
             <div class="scene-note">${escapeHtml(item.note || item.original_filename)}</div>
             <div class="scene-counts-pills">${pillsHtml}</div>
           </div>
@@ -631,6 +1035,20 @@ async function loadHistory() {
   updateSelectedUI();
 }
 
+async function loadHistory() {
+  const params = new URLSearchParams();
+  if (state.historyFilterFruit) params.set("fruit", state.historyFilterFruit);
+  if (state.historyQuery.trim()) params.set("q", state.historyQuery.trim());
+  params.set("limit", "100");
+
+  const data = await fetchJson(`/api/scenes?${params.toString()}`);
+  state.historyItems = data.items || [];
+
+  const validIds = new Set(state.historyItems.map((i) => i.id));
+  state.selectedIds = new Set([...state.selectedIds].filter((id) => validIds.has(id)));
+  renderHistoryGrid();
+}
+
 function triggerExport(format, ids) {
   const params = new URLSearchParams({ format });
   if (ids && ids.length) params.set("ids", ids.join(","));
@@ -645,7 +1063,7 @@ async function deleteSceneById(sceneId) {
       closeSceneModal();
     }
     showToast("Сцена удалена", "success");
-    await Promise.all([loadHealth(), loadHistory()]);
+    await Promise.all([loadHealth(), loadTodayDiary(), loadHistory()]);
   } catch (err) {
     showToast(err.message || "Не удалось удалить сцену", "error");
   }
@@ -669,8 +1087,8 @@ async function openSceneModal(sceneId) {
       .map(
         (it) => `
           <div>
-            <strong>${escapeHtml(it.class_name)}</strong> (${it.portion_grams} г):
-            ${it.kcal.toFixed(1)} ккал · Б ${it.protein_g.toFixed(2)} · Ж ${it.fat_g.toFixed(2)} · У ${it.carbs_g.toFixed(1)}
+            <strong>${escapeHtml(getClassDisplayName(it.class_name, true))}</strong> (${it.portion_grams} г):
+            ${Math.round(it.kcal)} ккал · Б ${Number(it.protein_g).toFixed(1)} · Ж ${Number(it.fat_g).toFixed(1)} · У ${Number(it.carbs_g).toFixed(1)} · C ${Math.round(Number(it.vitamin_c_mg || 0))} мг · K ${Math.round(Number(it.potassium_mg || 0))} мг
           </div>
         `
       )
@@ -679,8 +1097,8 @@ async function openSceneModal(sceneId) {
       ${itemRows || "<div>Масса не задана (0 г)</div>"}
       <hr style="border:none;border-top:1px solid #E2E8F0;margin:8px 0;" />
       <div>
-        <strong>Итого:</strong> ${n.total_mass_g} г · <strong>${n.total_kcal.toFixed(1)} ккал</strong>
-        (Б ${n.total_protein_g.toFixed(2)} г · Ж ${n.total_fat_g.toFixed(2)} г · У ${n.total_carbs_g.toFixed(1)} г)
+        <strong>Итого:</strong> ${n.total_mass_g} г · <strong>${Math.round(n.total_kcal)} ккал</strong>
+        (Б ${Number(n.total_protein_g).toFixed(1)} г · Ж ${Number(n.total_fat_g).toFixed(1)} г · У ${Number(n.total_carbs_g).toFixed(1)} г · Клетч. ${Number(n.total_fiber_g || 0).toFixed(1)} г · C ${Math.round(Number(n.total_vitamin_c_mg || 0))} мг · K ${Math.round(Number(n.total_potassium_mg || 0))} мг)
       </div>
     `;
 
@@ -711,6 +1129,7 @@ function switchTab(tabName) {
     panel.classList.toggle("active", panel.id === `tab-${tabName}`);
   });
   if (tabName === "history") {
+    loadTodayDiary();
     loadHistory().catch((err) => showToast(err.message, "error"));
   } else if (analyzeCanvas && analyzeCanvas.image) {
     analyzeCanvas.render();
@@ -718,12 +1137,53 @@ function switchTab(tabName) {
 }
 
 function initUI() {
-  analyzeCanvas = new FruitCanvasRenderer(document.getElementById("analyze-canvas"), (idx) => {
-    highlightListRow(document.getElementById("detections-list"), idx);
-  });
-  modalCanvas = new FruitCanvasRenderer(document.getElementById("modal-canvas"), (idx) => {
-    highlightListRow(document.getElementById("modal-detections-list"), idx);
-  });
+  analyzeCanvas = new FruitCanvasRenderer(
+    document.getElementById("analyze-canvas"),
+    (idx) => {
+      highlightListRow(document.getElementById("detections-list"), idx, state.activeClassFilter);
+    },
+    { useRussianLabels: true, showConfidence: state.showConfidence, alwaysShowIndexInLabels: true }
+  );
+  modalCanvas = new FruitCanvasRenderer(
+    document.getElementById("modal-canvas"),
+    (idx) => {
+      highlightListRow(document.getElementById("modal-detections-list"), idx);
+    },
+    { useRussianLabels: false, showConfidence: true, alwaysShowIndexInLabels: false }
+  );
+
+  // Confidence toggle (default OFF)
+  const confToggle = document.getElementById("toggle-confidence");
+  if (confToggle) {
+    confToggle.checked = state.showConfidence;
+    confToggle.addEventListener("change", () => {
+      state.showConfidence = Boolean(confToggle.checked);
+      analyzeCanvas.setShowConfidence(state.showConfidence);
+      if (state.currentAnalyze) {
+        renderDetectionsList(
+          document.getElementById("detections-list"),
+          state.currentAnalyze.detections,
+          analyzeCanvas,
+          { russianLabels: true, showConfidence: state.showConfidence, showCoords: false }
+        );
+      }
+    });
+  }
+
+  // Accessible click-toggle for USDA tooltip
+  const infoWrap = document.querySelector(".info-tooltip-wrap");
+  const infoBtn = document.getElementById("btn-usda-info");
+  if (infoWrap && infoBtn) {
+    infoBtn.addEventListener("click", (ev) => {
+      ev.stopPropagation();
+      infoWrap.classList.toggle("open");
+    });
+    document.addEventListener("click", (ev) => {
+      if (!infoWrap.contains(ev.target)) {
+        infoWrap.classList.remove("open");
+      }
+    });
+  }
 
   // Tab switching
   document.querySelectorAll(".tab-btn").forEach((btn) => {
@@ -782,10 +1242,55 @@ function initUI() {
     if (file) handleAnalyzeFile(file);
   });
 
-  // Save scene
+  // Save scene & quick KBJU controls
   document.getElementById("btn-save-scene").addEventListener("click", handleSaveScene);
 
-  // History filters & search
+  document.querySelectorAll(".fruit-counter-card").forEach((card) => {
+    card.addEventListener("click", () => applyClassFilter(card.dataset.fruit));
+    card.addEventListener("keydown", (ev) => {
+      if (ev.key === "Enter" || ev.key === " ") {
+        ev.preventDefault();
+        applyClassFilter(card.dataset.fruit);
+      }
+    });
+  });
+  document.getElementById("btn-clear-class-filter").addEventListener("click", () => {
+    if (state.activeClassFilter) applyClassFilter(state.activeClassFilter);
+  });
+
+  document.querySelectorAll(".caliber-btn").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      document.querySelectorAll(".caliber-btn").forEach((b) => b.classList.remove("active"));
+      btn.classList.add("active");
+      state.caliberScale = Number(btn.dataset.scale) || 1.0;
+      recalculateUneditedClasses();
+    });
+  });
+
+  document.getElementById("btn-reset-medium").addEventListener("click", () => {
+    state.manuallyEditedClasses.clear();
+    state.caliberScale = 1.0;
+    document.querySelectorAll(".caliber-btn").forEach((btn) => {
+      btn.classList.toggle("active", Number(btn.dataset.scale) === 1);
+    });
+    if (!state.currentAnalyze || !state.nutritionRef) return;
+    const counts = state.currentAnalyze.counts || {};
+    CLASS_NAMES.forEach((cls) => {
+      const count = counts[cls] || 0;
+      if (count > 0) {
+        setClassMassValue(cls, getSuggestedGrams(cls, count));
+      }
+    });
+    updateNutritionTotalsUI();
+  });
+
+  document.getElementById("btn-copy-summary").addEventListener("click", copyNutritionSummary);
+
+  // History filters, sort & search
+  document.getElementById("history-sort").addEventListener("change", (ev) => {
+    state.historySort = ev.target.value;
+    renderHistoryGrid();
+  });
   document.querySelectorAll(".filter-pill").forEach((pill) => {
     pill.addEventListener("click", () => {
       document.querySelectorAll(".filter-pill").forEach((p) => p.classList.remove("active"));
@@ -846,7 +1351,37 @@ function initUI() {
     if (modalCanvas && modalCanvas.image && state.activeModalScene) modalCanvas.render();
   });
 
+  document.addEventListener("keydown", (ev) => {
+    if (ev.ctrlKey || ev.metaKey || ev.altKey) return;
+    const tag = ev.target && ev.target.tagName ? ev.target.tagName.toUpperCase() : "";
+    if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || (ev.target && ev.target.isContentEditable)) {
+      if (ev.key === "Escape" && !document.getElementById("scene-modal").classList.contains("hidden")) {
+        closeSceneModal();
+      }
+      return;
+    }
+
+    const modalOpen = !document.getElementById("scene-modal").classList.contains("hidden");
+    if (ev.key === "Escape" && modalOpen) {
+      closeSceneModal();
+      return;
+    }
+
+    const layerMap = { "1": "boxes_labels", "2": "boxes", "3": "original" };
+    const layer = layerMap[ev.key];
+    if (!layer) return;
+
+    if (modalOpen) {
+      const btn = document.querySelector(`.modal-layer-btn[data-layer="${layer}"]`);
+      if (btn) btn.click();
+    } else if (document.getElementById("tab-analyze").classList.contains("active")) {
+      const btn = document.querySelector(`.layer-btn[data-layer="${layer}"]`);
+      if (btn) btn.click();
+    }
+  });
+
   loadHealth();
+  loadTodayDiary();
   loadNutritionReference().catch((err) => showToast(err.message, "error"));
 }
 

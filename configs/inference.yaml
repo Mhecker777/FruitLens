@@ -1,12 +1,12 @@
 model:
   architecture: "yolo26l"
-  weights_path: "weights/best.pt"
-  weights_sha256: ""
+  weights_path: "weights/stage1_ext.pt"
+  weights_sha256: "384013b93c4a9532c8625bab692f370b5546a5617ef0b5230a126315864a4f11"
   weights_url: ""
   task: "detect"
 inference:
   imgsz: 640
-  conf_threshold: 0.40
-  iou_threshold: 0.50
+  conf_threshold: 0.45
+  iou_threshold: 0.60
   max_det: 150
   device: "auto"

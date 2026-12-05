@@ -4,7 +4,7 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>FruitLens — Визуальный учёт фруктов и КБЖУ</title>
-  <link rel="stylesheet" href="/static/styles.css" />
+  <link rel="stylesheet" href="/static/styles.css?v=3" />
 </head>
 <body>
   <header class="app-header">
@@ -20,7 +20,7 @@
         </span>
         <div class="brand-text">
           <span class="brand-title">FruitLens</span>
-          <span class="brand-sub">Детекция рамок и анализ КБЖУ</span>
+          <span class="brand-sub">Распознавание фруктов и расчёт КБЖУ</span>
         </div>
       </div>
 
@@ -47,11 +47,6 @@
           <span id="history-count-badge" class="count-pill">0</span>
         </button>
       </nav>
-
-      <div id="tech-badge" class="tech-badge" title="Статус модели и устройства">
-        <span id="health-dot" class="status-dot"></span>
-        <span id="tech-badge-text">Загрузка модели...</span>
-      </div>
     </div>
   </header>
 
@@ -63,17 +58,28 @@
         <div class="panel-col-left">
           <div class="card canvas-card">
             <div class="card-toolbar">
-              <div class="layer-switch" role="group" aria-label="Режим отображения слоёв">
-                <button type="button" class="layer-btn active" data-layer="boxes_labels">
-                  Рамки + подписи
-                </button>
-                <button type="button" class="layer-btn" data-layer="boxes">
-                  Только рамки
-                </button>
-                <button type="button" class="layer-btn" data-layer="original">
-                  Оригинал
-                </button>
+              <div class="toolbar-left">
+                <div class="layer-switch" role="group" aria-label="Режим отображения слоёв">
+                  <button type="button" class="layer-btn active" data-layer="boxes_labels">
+                    Рамки + подписи
+                  </button>
+                  <button type="button" class="layer-btn" data-layer="boxes">
+                    Только рамки
+                  </button>
+                  <button type="button" class="layer-btn" data-layer="original">
+                    Оригинал
+                  </button>
+                </div>
+
+                <label class="toggle-switch" for="toggle-confidence">
+                  <input id="toggle-confidence" type="checkbox" class="toggle-input" />
+                  <span class="toggle-track" aria-hidden="true">
+                    <span class="toggle-thumb"></span>
+                  </span>
+                  <span class="toggle-label">Показать уверенность</span>
+                </label>
               </div>
+
               <div class="toolbar-actions">
                 <button id="btn-pick-another" type="button" class="btn btn-secondary btn-sm hidden">
                   Загрузить другое фото
@@ -97,7 +103,7 @@
                   </svg>
                 </div>
                 <p class="dropzone-title">Перетащите фото сюда или выберите файл</p>
-                <p class="dropzone-hint">Поддерживаются JPEG и PNG до 20 МБ (с учётом EXIF-ориентации)</p>
+                <p class="dropzone-hint">Поддерживаются JPEG и PNG до 20 МБ</p>
                 <span class="btn btn-primary btn-sm">Выбрать фото</span>
               </div>
             </div>
@@ -106,13 +112,12 @@
               <canvas id="analyze-canvas"></canvas>
               <div id="analyze-loading" class="canvas-overlay hidden">
                 <div class="spinner"></div>
-                <span>Выполняется локальная детекция...</span>
+                <span>Выполняется анализ фото...</span>
               </div>
             </div>
 
             <div id="image-meta-bar" class="image-meta-bar hidden">
-              <span id="meta-filename"></span>
-              <span id="meta-resolution"></span>
+              <span id="meta-filename" class="meta-filename"></span>
             </div>
           </div>
         </div>
@@ -123,54 +128,85 @@
           <div class="card">
             <div class="card-header">
               <h2>Подсчёт объектов</h2>
-              <div class="header-metrics">
-                <span id="badge-total-count" class="metric-chip">Всего: 0</span>
-                <span id="badge-latency" class="metric-chip muted">— мс</span>
-              </div>
+              <span id="badge-total-count" class="metric-chip">Всего: 0</span>
             </div>
 
             <div class="fruit-counters">
-              <div class="fruit-counter-card" data-fruit="apple">
+              <div
+                class="fruit-counter-card"
+                data-fruit="apple"
+                role="button"
+                tabindex="0"
+                aria-pressed="false"
+                title="Нажмите для подсветки класса «Яблоко» на фото"
+              >
                 <div class="fc-top">
                   <span class="class-dot dot-apple"></span>
-                  <span class="fc-label">apple</span>
+                  <span class="fc-label">Яблоко</span>
                 </div>
                 <span id="count-apple" class="fc-value">0</span>
               </div>
-              <div class="fruit-counter-card" data-fruit="banana">
+              <div
+                class="fruit-counter-card"
+                data-fruit="banana"
+                role="button"
+                tabindex="0"
+                aria-pressed="false"
+                title="Нажмите для подсветки класса «Банан» на фото"
+              >
                 <div class="fc-top">
                   <span class="class-dot dot-banana"></span>
-                  <span class="fc-label">banana</span>
+                  <span class="fc-label">Банан</span>
                 </div>
                 <span id="count-banana" class="fc-value">0</span>
               </div>
-              <div class="fruit-counter-card" data-fruit="pear">
+              <div
+                class="fruit-counter-card"
+                data-fruit="pear"
+                role="button"
+                tabindex="0"
+                aria-pressed="false"
+                title="Нажмите для подсветки класса «Груша» на фото"
+              >
                 <div class="fc-top">
                   <span class="class-dot dot-pear"></span>
-                  <span class="fc-label">pear</span>
+                  <span class="fc-label">Груша</span>
                 </div>
                 <span id="count-pear" class="fc-value">0</span>
               </div>
-              <div class="fruit-counter-card" data-fruit="orange">
+              <div
+                class="fruit-counter-card"
+                data-fruit="orange"
+                role="button"
+                tabindex="0"
+                aria-pressed="false"
+                title="Нажмите для подсветки класса «Апельсин» на фото"
+              >
                 <div class="fc-top">
                   <span class="class-dot dot-orange"></span>
-                  <span class="fc-label">orange</span>
+                  <span class="fc-label">Апельсин</span>
                 </div>
                 <span id="count-orange" class="fc-value">0</span>
               </div>
             </div>
+            <div id="class-filter-bar" class="class-filter-bar hidden">
+              <span>Подсвечен класс: <strong id="class-filter-name"></strong></span>
+              <button id="btn-clear-class-filter" type="button" class="btn-link">
+                Сбросить
+              </button>
+            </div>
 
             <div id="empty-scene-banner" class="empty-banner hidden">
-              Целевые фрукты не обнаружены (0 объектов). Сцену всё равно можно сохранить в историю.
+              Фрукты не обнаружены (0 объектов). Сцену всё равно можно сохранить в историю.
             </div>
 
             <details id="detections-details" class="detections-details" open>
               <summary>
                 <span>Список детекций (<span id="detections-summary-count">0</span>)</span>
-                <span class="summary-hint">Наведите для подсветки рамки</span>
+                <span class="summary-hint">Наведите для подсветки</span>
               </summary>
               <ul id="detections-list" class="detections-list">
-                <li class="detections-empty">Загрузите изображение для анализа.</li>
+                <li class="detections-empty">Загрузите фото для распознавания фруктов.</li>
               </ul>
             </details>
           </div>
@@ -178,29 +214,100 @@
           <!-- USDA KBJU Nutrition Card -->
           <div class="card">
             <div class="card-header">
-              <div>
-                <h2>КБЖУ порции</h2>
-                <p id="usda-source-caption" class="usda-caption">
-                  Источник: USDA FoodData Central (SR Legacy) · База расчёта: на 100 г
-                </p>
+              <div class="card-title-row">
+                <h2>КБЖУ и витамины</h2>
+                <span class="info-tooltip-wrap">
+                  <button
+                    id="btn-usda-info"
+                    type="button"
+                    class="info-icon-btn"
+                    aria-label="Источник данных КБЖУ"
+                    aria-describedby="usda-tooltip"
+                    title="Источник: USDA FoodData Central · База расчёта: 100 г"
+                  >
+                    i
+                  </button>
+                  <span id="usda-tooltip" class="info-tooltip" role="tooltip">
+                    Источник: USDA FoodData Central · База расчёта: 100 г
+                  </span>
+                </span>
+              </div>
+              <button id="btn-reset-medium" type="button" class="btn-link" disabled>
+                Сбросить к среднему
+              </button>
+            </div>
+
+            <div id="nutrition-quick-bar" class="nutrition-quick-bar">
+              <span class="caliber-label">Размер плодов</span>
+              <div id="caliber-switch" class="caliber-switch" role="group" aria-label="Размер плодов">
+                <button type="button" class="caliber-btn" data-scale="0.75" title="0.75× от среднего веса">Мелкий</button>
+                <button type="button" class="caliber-btn active" data-scale="1" title="Средний вес по USDA">Средний</button>
+                <button type="button" class="caliber-btn" data-scale="1.25" title="1.25× от среднего веса">Крупный</button>
               </div>
             </div>
 
             <div id="nutrition-rows" class="nutrition-rows">
               <p class="muted-placeholder">
-                После детекции здесь появятся найденные классы для ввода массы в граммах.
+                После анализа фото масса и КБЖУ рассчитаются автоматически.
               </p>
             </div>
 
             <div id="nutrition-totals" class="nutrition-totals">
-              <div class="nt-title">Итого по сцене</div>
-              <div class="nt-grid">
-                <div><span>Масса</span><strong id="total-mass-g">0 г</strong></div>
-                <div><span>Ккал</span><strong id="total-kcal">0.0</strong></div>
-                <div><span>Белки</span><strong id="total-protein-g">0.00 г</strong></div>
-                <div><span>Жиры</span><strong id="total-fat-g">0.00 г</strong></div>
+              <div class="nt-header">
+                <div class="nt-title">Итого по сцене</div>
+                <button id="btn-copy-summary" type="button" class="btn btn-secondary btn-xs" disabled>
+                  Скопировать сводку
+                </button>
+              </div>
+
+              <div class="nt-hero-grid">
+                <div class="nt-hero-card nt-hero-kcal">
+                  <span class="nt-hero-label">Калорийность</span>
+                  <div class="nt-hero-value">
+                    <strong id="total-kcal">0</strong>
+                    <span class="nt-hero-unit">ккал</span>
+                  </div>
+                </div>
+                <div class="nt-hero-card">
+                  <span class="nt-hero-label">Общая масса</span>
+                  <div class="nt-hero-value">
+                    <strong id="total-mass-g">0</strong>
+                    <span class="nt-hero-unit">г</span>
+                  </div>
+                </div>
+              </div>
+
+              <div class="nt-grid nt-grid-bju">
+                <div><span>Белки</span><strong id="total-protein-g">0.0 г</strong></div>
+                <div><span>Жиры</span><strong id="total-fat-g">0.0 г</strong></div>
                 <div><span>Углеводы</span><strong id="total-carbs-g">0.0 г</strong></div>
-                <div><span>Клетчатка</span><strong id="total-fiber-g">0.0 г</strong></div>
+              </div>
+
+              <div class="nt-micro-row">
+                <div class="nt-micro-chip">
+                  <span>Клетчатка</span>
+                  <strong id="total-fiber-g">0.0 г</strong>
+                </div>
+                <div class="nt-micro-chip">
+                  <span>Витамин C</span>
+                  <strong id="total-vitc-mg">0 мг</strong>
+                </div>
+                <div class="nt-micro-chip">
+                  <span>Калий</span>
+                  <strong id="total-potassium-mg">0 мг</strong>
+                </div>
+              </div>
+
+              <div id="macro-balance-wrap" class="macro-balance-wrap">
+                <div class="macro-balance-head">
+                  <span>Соотношение Б / Ж / У</span>
+                  <span id="macro-balance-text" class="macro-balance-text">Б 0% · Ж 0% · У 0%</span>
+                </div>
+                <div class="macro-balance-bar" aria-hidden="true">
+                  <span id="macro-bar-p" class="macro-seg macro-p" style="width: 0%"></span>
+                  <span id="macro-bar-f" class="macro-seg macro-f" style="width: 0%"></span>
+                  <span id="macro-bar-c" class="macro-seg macro-c" style="width: 0%"></span>
+                </div>
               </div>
             </div>
           </div>
@@ -228,33 +335,118 @@
 
     <!-- TAB 2: HISTORY & EXPORT -->
     <section id="tab-history" class="tab-panel">
+      <div id="today-diary-card" class="card diary-card">
+        <div class="diary-header">
+          <div>
+            <h2>Дневник питания · Баланс за сегодня</h2>
+            <p id="diary-today-meta" class="diary-subtitle">Загрузка дневного баланса...</p>
+          </div>
+          <span id="diary-meals-pill" class="metric-chip">Приёмов пищи: 0</span>
+        </div>
+
+        <div class="diary-bars-grid">
+          <div class="diary-metric">
+            <div class="diary-metric-head">
+              <span class="diary-metric-name">Калории</span>
+              <span class="diary-metric-right">
+                <span id="diary-kcal-value" class="diary-metric-val">0 / 2000 ккал (0%)</span>
+                <span id="diary-kcal-badge" class="diary-ok-badge hidden">Отлично</span>
+              </span>
+            </div>
+            <div class="diary-progress-track">
+              <div id="diary-kcal-bar" class="diary-progress-fill fill-kcal" style="width: 0%"></div>
+            </div>
+          </div>
+
+          <div class="diary-metric">
+            <div class="diary-metric-head">
+              <span class="diary-metric-name">Витамин C</span>
+              <span class="diary-metric-right">
+                <span id="diary-vitc-value" class="diary-metric-val">0 / 90 мг (0%)</span>
+                <span id="diary-vitc-badge" class="diary-ok-badge hidden">Отлично</span>
+              </span>
+            </div>
+            <div class="diary-progress-track">
+              <div id="diary-vitc-bar" class="diary-progress-fill fill-vitc" style="width: 0%"></div>
+            </div>
+          </div>
+
+          <div class="diary-metric">
+            <div class="diary-metric-head">
+              <span class="diary-metric-name">Калий</span>
+              <span class="diary-metric-right">
+                <span id="diary-potassium-value" class="diary-metric-val">0 / 3500 мг (0%)</span>
+                <span id="diary-potassium-badge" class="diary-ok-badge hidden">Отлично</span>
+              </span>
+            </div>
+            <div class="diary-progress-track">
+              <div id="diary-potassium-bar" class="diary-progress-fill fill-potassium" style="width: 0%"></div>
+            </div>
+          </div>
+
+          <div class="diary-metric">
+            <div class="diary-metric-head">
+              <span class="diary-metric-name">Клетчатка</span>
+              <span class="diary-metric-right">
+                <span id="diary-fiber-value" class="diary-metric-val">0 / 30 г (0%)</span>
+                <span id="diary-fiber-badge" class="diary-ok-badge hidden">Отлично</span>
+              </span>
+            </div>
+            <div class="diary-progress-track">
+              <div id="diary-fiber-bar" class="diary-progress-fill fill-fiber" style="width: 0%"></div>
+            </div>
+          </div>
+        </div>
+
+        <div class="diary-tip-card">
+          <div class="diary-tip-title">Подсказка по рациону</div>
+          <p id="diary-recommendation" class="diary-tip-text">
+            Сегодня приёмов пищи ещё не было. Просканируйте фрукты на вкладке «Анализ фото», чтобы увидеть дневной баланс витаминов
+          </p>
+        </div>
+      </div>
+
       <div class="card history-controls">
         <div class="filter-row">
           <div id="history-filters" class="filter-pills" role="group" aria-label="Фильтр сцен">
             <button type="button" class="filter-pill active" data-fruit="">Все</button>
             <button type="button" class="filter-pill" data-fruit="apple">
-              <span class="class-dot dot-apple"></span>apple
+              <span class="class-dot dot-apple"></span>Яблоко
             </button>
             <button type="button" class="filter-pill" data-fruit="banana">
-              <span class="class-dot dot-banana"></span>banana
+              <span class="class-dot dot-banana"></span>Банан
             </button>
             <button type="button" class="filter-pill" data-fruit="pear">
-              <span class="class-dot dot-pear"></span>pear
+              <span class="class-dot dot-pear"></span>Груша
             </button>
             <button type="button" class="filter-pill" data-fruit="orange">
-              <span class="class-dot dot-orange"></span>orange
+              <span class="class-dot dot-orange"></span>Апельсин
             </button>
             <button type="button" class="filter-pill" data-fruit="empty">Пустые сцены (0)</button>
           </div>
 
-          <div class="search-box">
-            <input
-              id="history-search"
-              type="search"
-              class="text-input"
-              placeholder="Поиск по заметке или имени файла..."
-            />
+          <div class="history-tools-right">
+            <select id="history-sort" class="sort-select" aria-label="Сортировка записей">
+              <option value="newest">Сначала новые</option>
+              <option value="oldest">Сначала старые</option>
+              <option value="most_objects">Больше всего объектов</option>
+              <option value="most_kcal">Больше всего ккал</option>
+            </select>
+            <div class="search-box">
+              <input
+                id="history-search"
+                type="search"
+                class="text-input"
+                placeholder="Поиск по заметке или имени файла..."
+              />
+            </div>
           </div>
+        </div>
+
+        <div id="history-summary" class="history-summary">
+          <span>Сцен в выборке: <strong id="hist-sum-scenes">0</strong></span>
+          <span>Всего фруктов: <strong id="hist-sum-fruits">0</strong></span>
+          <span>Суммарно ккал: <strong id="hist-sum-kcal">0.0</strong></span>
         </div>
 
         <div class="export-bar">
@@ -347,6 +539,6 @@
 
   <div id="toast-container" class="toast-container" aria-live="polite"></div>
 
-  <script src="/static/app.js"></script>
+  <script src="/static/app.js?v=3"></script>
 </body>
 </html>

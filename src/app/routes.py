@@ -24,6 +24,7 @@ from src.app.schemas import (
     SaveSceneRequest,
     SceneDetail,
     SceneListResponse,
+    TodayDiaryResponse,
 )
 from src.app.services import (
     BadRequestError,
@@ -129,6 +130,15 @@ def create_scene(
         raise HTTPException(status_code=400, detail=str(exc)) from exc
     except NotFoundError as exc:
         raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+
+@router.get("/api/diary/today", response_model=TodayDiaryResponse)
+def get_today_diary(
+    tz_offset_minutes: int | None = Query(default=None, ge=-840, le=840),
+    service: SceneService = Depends(get_scene_service),  # noqa: B008
+) -> TodayDiaryResponse:
+    """Return today's aggregated calories/micronutrient progress and diet tip."""
+    return service.get_today_diary(tz_offset_minutes=tz_offset_minutes)
 
 
 @router.get("/api/scenes", response_model=SceneListResponse)

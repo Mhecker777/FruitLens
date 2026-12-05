@@ -92,13 +92,15 @@ class InferenceConfig(BaseModel):
 
 
 class NutrientPer100g(BaseModel):
-    """Macronutrient and energy values per 100 g edible portion."""
+    """Macronutrient, fiber, vitamin, and mineral values per 100 g edible portion."""
 
     kcal: float = Field(ge=0.0)
     protein_g: float = Field(ge=0.0)
     fat_g: float = Field(ge=0.0)
     carbs_g: float = Field(ge=0.0)
     fiber_g: float = Field(ge=0.0)
+    vitamin_c_mg: float = Field(default=0.0, ge=0.0)
+    potassium_mg: float = Field(default=0.0, ge=0.0)
 
 
 class USDAFoodItem(BaseModel):
@@ -108,6 +110,7 @@ class USDAFoodItem(BaseModel):
     usda_description: str
     per_100g: NutrientPer100g
     average_fruit_grams: float = Field(gt=0.0)
+    reference_area_cm2: float = Field(default=50.0, gt=0.0)
 
 
 class NutritionReference(BaseModel):

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import contextlib
+import json
 from pathlib import Path
 from typing import Any
 
@@ -24,23 +25,46 @@ class SceneRepository:
 
     def create_scene(self, record: dict[str, Any]) -> dict[str, Any]:
         """Insert a new scene atomically and return the stored row."""
+        payload = dict(record)
+        nut_raw: dict[str, Any] = {}
+        if payload.get("nutrition_json"):
+            try:
+                nut_raw = json.loads(str(payload["nutrition_json"]))
+            except ValueError:
+                nut_raw = {}
+
+        for key in (
+            "total_mass_g",
+            "total_protein_g",
+            "total_fat_g",
+            "total_carbs_g",
+            "total_fiber_g",
+            "total_vitamin_c_mg",
+            "total_potassium_mg",
+        ):
+            payload.setdefault(key, float(nut_raw.get(key, 0.0) or 0.0))
+
         sql = """
         INSERT INTO scenes (
             id, created_at, original_filename, image_rel_path,
             image_width, image_height, note, model_name, conf_threshold,
             inference_ms, count_apple, count_banana, count_pear, count_orange,
-            total_count, detections_json, nutrition_json, total_kcal
+            total_count, detections_json, nutrition_json, total_kcal,
+            total_mass_g, total_protein_g, total_fat_g, total_carbs_g,
+            total_fiber_g, total_vitamin_c_mg, total_potassium_mg
         ) VALUES (
             :id, :created_at, :original_filename, :image_rel_path,
             :image_width, :image_height, :note, :model_name, :conf_threshold,
             :inference_ms, :count_apple, :count_banana, :count_pear, :count_orange,
-            :total_count, :detections_json, :nutrition_json, :total_kcal
+            :total_count, :detections_json, :nutrition_json, :total_kcal,
+            :total_mass_g, :total_protein_g, :total_fat_g, :total_carbs_g,
+            :total_fiber_g, :total_vitamin_c_mg, :total_potassium_mg
         )
         """
         with contextlib.closing(get_connection(self.db_path)) as conn:
             with conn:
-                conn.execute(sql, record)
-            row = conn.execute("SELECT * FROM scenes WHERE id = ?", (record["id"],)).fetchone()
+                conn.execute(sql, payload)
+            row = conn.execute("SELECT * FROM scenes WHERE id = ?", (payload["id"],)).fetchone()
             return dict(row)
 
     def list_scenes(
@@ -131,3 +155,18 @@ class SceneRepository:
         """Return total number of saved scenes."""
         with contextlib.closing(get_connection(self.db_path)) as conn:
             return int(conn.execute("SELECT COUNT(*) FROM scenes").fetchone()[0])
+
+    def list_scenes_nutrition_rows(self) -> list[dict[str, Any]]:
+        """Fetch timestamps and aggregated nutrition columns for diary aggregation."""
+        with contextlib.closing(get_connection(self.db_path)) as conn:
+            rows = conn.execute(
+                """
+                SELECT id, created_at, total_count, total_kcal, total_mass_g,
+                       total_protein_g, total_fat_g, total_carbs_g,
+                       total_fiber_g, total_vitamin_c_mg, total_potassium_mg,
+                       nutrition_json
+                FROM scenes
+                ORDER BY created_at DESC, rowid DESC
+                """
+            ).fetchall()
+            return [dict(r) for r in rows]

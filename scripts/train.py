@@ -98,39 +98,73 @@ def run_stage1(
     batch: int,
     workers: int,
     logger,
+    stage1_init: Path | None = None,
+    lr0: float | None = None,
+    close_mosaic: int = 10,
+    mosaic: float = 0.35,
 ) -> Path:
-    """Train Stage 1 detect model on external datasets and save weights/stage1_ext.pt."""
+    """Train or fine-tune Stage 1 detect model and save weights/stage1_ext.pt."""
     from ultralytics import YOLO
 
     if not data_yaml.exists():
         raise FileNotFoundError(f"Stage 1 dataset YAML not found: {data_yaml}")
 
+    if stage1_init is not None:
+        if not stage1_init.exists():
+            raise FileNotFoundError(f"Stage 1 init weights not found: {stage1_init}")
+        backup_path = PROJECT_ROOT / "weights" / "stage1_ext_night_backup.pt"
+        if not backup_path.exists():
+            backup_path.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(stage1_init, backup_path)
+            logger.info("Backed up initial Stage 1 weights -> %s", backup_path)
+        init_ref = str(stage1_init)
+        patience = 10
+        optimizer_name = "AdamW"
+        init_lr0 = lr0 if lr0 is not None else 0.0003
+        lrf = 0.1
+        warmup_epochs = 2.0
+    else:
+        init_ref = base_model
+        patience = 12
+        optimizer_name = "AdamW" if lr0 is not None else "auto"
+        init_lr0 = lr0 if lr0 is not None else 0.01
+        lrf = 0.01
+        warmup_epochs = 3.0
+
     logger.info(
-        "Starting Stage 1 training: model=%s, data=%s, device=%s",
-        base_model,
+        "Starting Stage 1 training: model=%s, data=%s, device=%s, epochs=%d, lr0=%.5f, opt=%s",
+        init_ref,
         data_yaml,
         device,
+        epochs,
+        init_lr0,
+        optimizer_name,
     )
-    model = YOLO(base_model)
+    model = YOLO(init_ref)
     results = model.train(
         data=str(data_yaml),
         imgsz=640,
         batch=batch,
         epochs=epochs,
-        patience=12,
+        patience=patience,
         cos_lr=True,
-        close_mosaic=8,
-        optimizer="auto",
-        hsv_v=0.55,
-        hsv_s=0.60,
-        hsv_h=0.025,
-        mosaic=1.0,
-        mixup=0.10,
-        scale=0.60,
-        erasing=0.20,
-        translate=0.15,
+        close_mosaic=close_mosaic,
+        optimizer=optimizer_name,
+        lr0=init_lr0,
+        lrf=lrf,
+        warmup_epochs=warmup_epochs,
+        hsv_h=0.012,
+        hsv_s=0.35,
+        hsv_v=0.40,
+        mosaic=mosaic,
+        mixup=0.0,
+        erasing=0.0,
+        scale=0.35,
+        translate=0.10,
         degrees=10.0,
         fliplr=0.50,
+        flipud=0.0,
+        perspective=0.0,
         device=device,
         workers=workers,
         cache=False,
@@ -163,6 +197,9 @@ def run_stage2(
     batch: int,
     workers: int,
     logger,
+    lr0: float | None = None,
+    close_mosaic: int = 10,
+    mosaic: float = 0.25,
 ) -> Path:
     """Fine-tune Stage 2 on own_train (2x) + curated external, validating strictly on own_val."""
     from ultralytics import YOLO
@@ -172,11 +209,14 @@ def run_stage2(
     if not data_yaml.exists():
         raise FileNotFoundError(f"Stage 2 dataset YAML not found: {data_yaml}")
 
+    init_lr0 = lr0 if lr0 is not None else 0.0002
     logger.info(
-        "Starting Stage 2 fine-tuning: init=%s, data=%s, device=%s",
+        "Starting Stage 2 fine-tuning: init=%s, data=%s, device=%s, epochs=%d, lr0=%.5f, opt=AdamW",
         stage1_weights,
         data_yaml,
         device,
+        epochs,
+        init_lr0,
     )
     model = YOLO(str(stage1_weights))
     results = model.train(
@@ -185,15 +225,23 @@ def run_stage2(
         batch=batch,
         epochs=epochs,
         patience=8,
-        lr0=0.0002,
+        optimizer="AdamW",
+        lr0=init_lr0,
         lrf=0.1,
-        warmup_epochs=2,
-        mosaic=0.5,
+        warmup_epochs=2.0,
+        mosaic=mosaic,
         mixup=0.0,
-        close_mosaic=10,
-        hsv_v=0.45,
-        hsv_s=0.50,
-        hsv_h=0.02,
+        erasing=0.0,
+        close_mosaic=close_mosaic,
+        scale=0.35,
+        translate=0.10,
+        degrees=10.0,
+        fliplr=0.50,
+        flipud=0.0,
+        perspective=0.0,
+        hsv_h=0.012,
+        hsv_s=0.35,
+        hsv_v=0.40,
         device=device,
         workers=workers,
         cache=False,
@@ -240,6 +288,30 @@ def parse_args() -> argparse.Namespace:
         help="Use yolo11l.pt / yolo11m.pt instead of yolo26l.pt / yolo26m.pt.",
     )
     parser.add_argument("--model", default=None, help="Explicit base model for Stage 1.")
+    parser.add_argument(
+        "--stage1-init",
+        type=Path,
+        default=None,
+        help="Optional existing Stage 1 weights to fine-tune from (backs up to v1_backup).",
+    )
+    parser.add_argument(
+        "--lr0",
+        type=float,
+        default=None,
+        help="Optional initial learning rate override for Stage 1.",
+    )
+    parser.add_argument(
+        "--close-mosaic",
+        type=int,
+        default=10,
+        help="Disable mosaic augmentation for final N epochs in Stage 1.",
+    )
+    parser.add_argument(
+        "--mosaic",
+        type=float,
+        default=0.35,
+        help="Mosaic augmentation probability for Stage 1.",
+    )
     parser.add_argument(
         "--stage1-weights",
         type=Path,
@@ -294,12 +366,17 @@ def main() -> int:
             data_yaml=stage1_yaml,
             base_model=selected_model,
             device=device,
-            epochs=args.epochs or 35,
+            epochs=args.epochs or (25 if args.stage1_init is not None else 35),
             batch=args.batch,
             workers=args.workers,
             logger=logger,
+            stage1_init=args.stage1_init,
+            lr0=args.lr0,
+            close_mosaic=args.close_mosaic,
+            mosaic=args.mosaic,
         )
     elif args.stage == 2:
+        stage2_mosaic = args.mosaic if "--mosaic" in sys.argv else 0.25
         run_stage2(
             data_yaml=stage2_yaml,
             stage1_weights=args.stage1_weights,
@@ -308,6 +385,9 @@ def main() -> int:
             batch=args.batch,
             workers=args.workers,
             logger=logger,
+            lr0=args.lr0,
+            close_mosaic=args.close_mosaic,
+            mosaic=stage2_mosaic,
         )
 
     return 0

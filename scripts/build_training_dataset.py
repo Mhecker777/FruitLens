@@ -48,8 +48,45 @@ LVIS_HARD_NEGATIVE_NAMES: frozenset[str] = frozenset(
         "grapefruit",
         "tomato",
         "peach",
+        "persimmon",
+        "bell pepper/capsicum",
+        "grape",
+        "pumpkin",
+        "cucumber/cuke",
+        "avocado",
+        "strawberry",
+        "cantaloup/cantaloupe",
+        "melon",
+        "papaya",
     }
 )
+
+LVIS_HARD_NEG_PRIORITY: tuple[str, ...] = (
+    "persimmon",
+    "mandarin orange",
+    "clementine",
+    "tomato",
+    "bell pepper/capsicum",
+    "lemon",
+    "lime",
+    "grape",
+    "peach",
+)
+
+LVIS_ORANGE_CONFOUNDERS: frozenset[str] = frozenset(
+    {
+        "tomato",
+        "peach",
+        "lemon",
+        "clementine",
+        "mandarin orange",
+        "persimmon",
+        "bell pepper/capsicum",
+    }
+)
+LVIS_MIN_BOX_SIDE = 0.025
+LVIS_MIN_BOX_AREA = 0.001
+LVIS_MAX_BOXES_PER_IMAGE = 25
 
 
 @dataclass(frozen=True)
@@ -85,6 +122,7 @@ def load_kaggle_starter(kaggle_dir: Path, logger) -> list[SampleRecord]:
 
     records: list[SampleRecord] = []
     xml_files = sorted(kaggle_dir.rglob("*.xml"))
+    skipped_single_banana = 0
     for xml_path in xml_files:
         try:
             tree = ET.parse(xml_path)
@@ -120,6 +158,11 @@ def load_kaggle_starter(kaggle_dir: Path, logger) -> list[SampleRecord]:
             if converted is not None:
                 boxes.append((CLASS_TO_YOLO_ID[name], *converted))
 
+        banana_id = CLASS_TO_YOLO_ID["banana"]
+        if boxes and sum(1 for b in boxes if b[0] == banana_id) == 1:
+            skipped_single_banana += 1
+            continue
+
         if boxes:
             rel_tag = xml_path.parent.name
             records.append(
@@ -131,7 +174,11 @@ def load_kaggle_starter(kaggle_dir: Path, logger) -> list[SampleRecord]:
                     is_hard_negative=False,
                 )
             )
-    logger.info("Loaded %d samples from kaggle_starter.", len(records))
+    logger.info(
+        "Loaded %d samples from kaggle_starter (skipped %d single-box banana bunch frames).",
+        len(records),
+        skipped_single_banana,
+    )
     return records
 
 
@@ -156,16 +203,17 @@ def load_lvis_fruits(
         id_to_name = {int(k): str(v) for k, v in raw_names.items()}
 
     lvis_to_yolo: dict[int, int] = {}
-    hard_neg_ids: set[int] = set()
+    hard_neg_id_to_name: dict[int, str] = {}
     for lvis_id, raw_name in id_to_name.items():
         norm = raw_name.strip().lower()
         if norm in LVIS_TARGET_SYNONYMS:
             lvis_to_yolo[lvis_id] = LVIS_TARGET_SYNONYMS[norm]
         elif norm in LVIS_HARD_NEGATIVE_NAMES:
-            hard_neg_ids.add(lvis_id)
+            hard_neg_id_to_name[lvis_id] = norm
 
     pos_candidates: list[SampleRecord] = []
-    neg_candidates: list[SampleRecord] = []
+    orange_confounder_ids: set[str] = set()
+    neg_candidates: list[tuple[SampleRecord, tuple[str, ...]]] = []
     seen_base_keys: set[str] = set()
 
     images_root = lvis_dir / "images"
@@ -188,7 +236,7 @@ def load_lvis_fruits(
 
         target_boxes: list[tuple[int, float, float, float, float]] = []
         has_any_target = False
-        has_hard_neg = False
+        matched_hard_negs: set[str] = set()
 
         for line in lbl_path.read_text(encoding="utf-8").splitlines():
             parts = line.strip().split()
@@ -209,38 +257,63 @@ def load_lvis_fruits(
                     x1, x2, y1, y2 = min(xs), max(xs), min(ys), max(ys)
                 norm_box = xyxy_to_yolo(x1, y1, x2, y2, 1.0, 1.0)
                 if norm_box is not None:
-                    target_boxes.append((lvis_to_yolo[raw_cls], *norm_box))
-            elif raw_cls in hard_neg_ids:
-                has_hard_neg = True
+                    _, _, bw_norm, bh_norm = norm_box
+                    if (
+                        bw_norm >= LVIS_MIN_BOX_SIDE
+                        and bh_norm >= LVIS_MIN_BOX_SIDE
+                        and (bw_norm * bh_norm) >= LVIS_MIN_BOX_AREA
+                    ):
+                        target_boxes.append((lvis_to_yolo[raw_cls], *norm_box))
+            elif raw_cls in hard_neg_id_to_name:
+                matched_hard_negs.add(hard_neg_id_to_name[raw_cls])
 
-        if has_any_target and target_boxes:
-            seen_base_keys.add(base_key)
-            pos_candidates.append(
-                SampleRecord(
+        if has_any_target:
+            if 1 <= len(target_boxes) <= LVIS_MAX_BOXES_PER_IMAGE:
+                seen_base_keys.add(base_key)
+                rec = SampleRecord(
                     sample_id=f"lvis_{split_tag}_{img_path.stem}",
                     source="lvis_fruits",
                     image_path=img_path,
                     boxes=tuple(target_boxes),
                     is_hard_negative=False,
                 )
-            )
-        elif not has_any_target and has_hard_neg:
+                pos_candidates.append(rec)
+                orange_id = CLASS_TO_YOLO_ID["orange"]
+                if (
+                    any(b[0] == orange_id for b in target_boxes)
+                    and (matched_hard_negs & LVIS_ORANGE_CONFOUNDERS)
+                ):
+                    orange_confounder_ids.add(rec.sample_id)
+        elif matched_hard_negs:
             seen_base_keys.add(base_key)
             neg_candidates.append(
-                SampleRecord(
-                    sample_id=f"lvis_neg_{split_tag}_{img_path.stem}",
-                    source="lvis_fruits_neg",
-                    image_path=img_path,
-                    boxes=(),
-                    is_hard_negative=True,
+                (
+                    SampleRecord(
+                        sample_id=f"lvis_neg_{split_tag}_{img_path.stem}",
+                        source="lvis_fruits_neg",
+                        image_path=img_path,
+                        boxes=(),
+                        is_hard_negative=True,
+                    ),
+                    tuple(sorted(matched_hard_negs)),
                 )
             )
 
     rng = random.Random(seed)
-    # Priority sampling for pear, banana, orange, then apple
+    banana_id = CLASS_TO_YOLO_ID["banana"]
+
+    # 1. Mandatory inclusion of mixed orange + confounder scenes
+    mixed_orange_recs = [rec for rec in pos_candidates if rec.sample_id in orange_confounder_ids]
+    rng.shuffle(mixed_orange_recs)
+    selected_pos: list[SampleRecord] = mixed_orange_recs[:max_positives]
+    selected_pos_ids: set[str] = {rec.sample_id for rec in selected_pos}
+
+    # 2. Priority sampling for pear, banana (>=3 separated boxes first), orange, then apple
     priority_order = ("pear", "banana", "orange", "apple")
     by_class: dict[int, list[SampleRecord]] = defaultdict(list)
     for rec in pos_candidates:
+        if rec.sample_id in selected_pos_ids:
+            continue
         cls_counts = Counter(b[0] for b in rec.boxes)
         # Assign to highest-priority class present in the image
         for cls_name in priority_order:
@@ -249,10 +322,14 @@ def load_lvis_fruits(
                 by_class[cid].append(rec)
                 break
 
-    for cid in by_class:
-        rng.shuffle(by_class[cid])
+    for cid, bucket in by_class.items():
+        rng.shuffle(bucket)
+        if cid == banana_id:
+            # Prioritize multi-banana bunch scenes (>=3 separated boxes) before 1-2 box shots
+            bucket.sort(
+                key=lambda r: -(sum(1 for b in r.boxes if b[0] == banana_id) >= 3)
+            )
 
-    selected_pos: list[SampleRecord] = []
     class_pointers = {cid: 0 for cid in range(len(CLASS_NAMES))}
     while len(selected_pos) < max_positives:
         progressed = False
@@ -260,14 +337,58 @@ def load_lvis_fruits(
             cid = CLASS_TO_YOLO_ID[cls_name]
             bucket = by_class.get(cid, [])
             if class_pointers[cid] < len(bucket) and len(selected_pos) < max_positives:
-                selected_pos.append(bucket[class_pointers[cid]])
+                rec = bucket[class_pointers[cid]]
                 class_pointers[cid] += 1
+                if rec.sample_id not in selected_pos_ids:
+                    selected_pos_ids.add(rec.sample_id)
+                    selected_pos.append(rec)
                 progressed = True
         if not progressed:
             break
 
-    rng.shuffle(neg_candidates)
-    selected_neg = neg_candidates[:max_negatives]
+    multi_banana_selected = sum(
+        1 for rec in selected_pos if sum(1 for b in rec.boxes if b[0] == banana_id) >= 3
+    )
+    logger.info(
+        "LVIS priority stats: %d mixed orange+confounder, %d multi-banana (>=3 boxes).",
+        sum(1 for rec in selected_pos if rec.sample_id in orange_confounder_ids),
+        multi_banana_selected,
+    )
+
+    # Balanced round-robin selection of hard negatives by confounder class
+    remaining_neg_classes = sorted(LVIS_HARD_NEGATIVE_NAMES - set(LVIS_HARD_NEG_PRIORITY))
+    neg_priority_order = [*LVIS_HARD_NEG_PRIORITY, *remaining_neg_classes]
+    neg_by_class: dict[str, list[SampleRecord]] = {name: [] for name in neg_priority_order}
+    for rec, matched_names in neg_candidates:
+        for neg_name in matched_names:
+            if neg_name in neg_by_class:
+                neg_by_class[neg_name].append(rec)
+
+    for bucket in neg_by_class.values():
+        rng.shuffle(bucket)
+
+    selected_neg: list[SampleRecord] = []
+    selected_neg_ids: set[str] = set()
+    neg_pointers: dict[str, int] = {name: 0 for name in neg_priority_order}
+    while len(selected_neg) < max_negatives:
+        progressed = False
+        for neg_name in neg_priority_order:
+            if len(selected_neg) >= max_negatives:
+                break
+            bucket = neg_by_class[neg_name]
+            idx = neg_pointers[neg_name]
+            while idx < len(bucket):
+                candidate = bucket[idx]
+                idx += 1
+                if candidate.sample_id not in selected_neg_ids:
+                    selected_neg_ids.add(candidate.sample_id)
+                    selected_neg.append(candidate)
+                    progressed = True
+                    break
+            neg_pointers[neg_name] = idx
+        if not progressed:
+            break
+
     logger.info(
         "Loaded LVIS fruits: %d positives (from %d candidates), %d hard negatives (from %d).",
         len(selected_pos),
@@ -482,8 +603,24 @@ def build_stage2(args: argparse.Namespace, logger) -> int:
         ext_pos_pool = [r for r in all_ext if r.boxes]
         ext_neg_pool = [r for r in all_ext if not r.boxes]
 
+    banana_id = CLASS_TO_YOLO_ID["banana"]
+    filtered_ext_pos: list[SampleRecord] = []
+    skipped_banana_bunches = 0
+    for rec in ext_pos_pool:
+        banana_boxes = [b for b in rec.boxes if b[0] == banana_id]
+        if 1 <= len(banana_boxes) <= 2:
+            skipped_banana_bunches += 1
+            continue
+        filtered_ext_pos.append(rec)
+    ext_pos_pool = filtered_ext_pos
+    logger.info(
+        "Stage 2 external positive pool: %d kept (filtered out %d 1-2 box banana frames).",
+        len(ext_pos_pool),
+        skipped_banana_bunches,
+    )
+
     rng = random.Random(args.seed)
-    # Prioritize complex external shots (>= 2 objects or pear/banana)
+    # Prioritize complex external shots (>= 2 objects or pear/multi-banana)
     ext_pos_pool.sort(
         key=lambda r: (
             -(len(r.boxes) >= 2),
@@ -550,8 +687,8 @@ def parse_args() -> argparse.Namespace:
         type=Path,
         default=PROJECT_ROOT / "data" / "external_processed" / "open_images",
     )
-    parser.add_argument("--lvis-max-positives", type=int, default=1000)
-    parser.add_argument("--lvis-max-negatives", type=int, default=150)
+    parser.add_argument("--lvis-max-positives", type=int, default=2200)
+    parser.add_argument("--lvis-max-negatives", type=int, default=900)
     parser.add_argument("--stage1-out", type=Path, default=PROJECT_ROOT / "data" / "stage1_bbox")
     parser.add_argument(
         "--stage1-yaml", type=Path, default=PROJECT_ROOT / "configs" / "data_stage1.yaml"

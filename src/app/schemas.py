@@ -14,6 +14,8 @@ class DetectionDTO(BaseModel):
     class_name: str
     confidence: float = Field(ge=0.0, le=1.0)
     bbox_xyxy: list[float] = Field(min_length=4, max_length=4)
+    estimated_grams: float | None = None
+    caliber: str | None = None
 
 
 class AnalyzeResponse(BaseModel):
@@ -30,6 +32,8 @@ class AnalyzeResponse(BaseModel):
     counts: dict[str, int]
     total_count: int = Field(ge=0)
     detections: list[DetectionDTO] = Field(default_factory=list)
+    estimated_portion_grams: dict[str, float] = Field(default_factory=dict)
+    estimated_calibers: dict[str, str] = Field(default_factory=dict)
 
 
 class SaveSceneRequest(BaseModel):
@@ -58,6 +62,12 @@ class SceneSummary(BaseModel):
     total_count: int
     total_kcal: float | None = None
     total_mass_g: float | None = None
+    total_protein_g: float = 0.0
+    total_fat_g: float = 0.0
+    total_carbs_g: float = 0.0
+    total_fiber_g: float = 0.0
+    total_vitamin_c_mg: float = 0.0
+    total_potassium_mg: float = 0.0
 
 
 class SceneDetail(SceneSummary):
@@ -72,6 +82,29 @@ class SceneListResponse(BaseModel):
 
     items: list[SceneSummary]
     total: int = Field(ge=0)
+
+
+class DiaryMetricProgress(BaseModel):
+    """Daily norm progress metrics for the nutrition diary."""
+
+    current: float
+    target: float
+    percent: int
+    achieved: bool
+
+
+class TodayDiaryResponse(BaseModel):
+    """Aggregated nutrition balance and deterministic recommendation for today."""
+
+    date: str
+    scenes_count: int = Field(ge=0)
+    total_count: int = Field(ge=0)
+    total_mass_g: float = 0.0
+    kcal: DiaryMetricProgress
+    vitamin_c_mg: DiaryMetricProgress
+    potassium_mg: DiaryMetricProgress
+    fiber_g: DiaryMetricProgress
+    recommendation: str
 
 
 class HealthResponse(BaseModel):

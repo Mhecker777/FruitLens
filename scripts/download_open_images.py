@@ -27,6 +27,9 @@ from scripts._common import (  # noqa: E402
 from src.core.constants import CLASS_NAMES, CLASS_TO_YOLO_ID  # noqa: E402
 
 DEFAULT_META_BASE_URL = "https://storage.googleapis.com/openimages/v5"
+DEFAULT_TRAIN_META_URL = (
+    "https://storage.googleapis.com/openimages/2018_04/train/train-annotations-bbox.csv"
+)
 DEFAULT_IMAGE_BASE_URL = "https://s3.amazonaws.com/open-images-dataset"
 
 META_FILES: dict[str, str] = {
@@ -41,7 +44,27 @@ TARGET_DISPLAY_NAMES: dict[str, str] = {
     "Pear": "pear",
     "Orange": "orange",
 }
-HARD_NEGATIVE_DISPLAY_NAMES: tuple[str, ...] = ("Lemon", "Grapefruit", "Tomato")
+EXCLUDE_FROM_NEG_DISPLAY_NAMES: tuple[str, ...] = ("Fruit",)
+HARD_NEGATIVE_DISPLAY_NAMES: tuple[str, ...] = (
+    "Mango",
+    "Box",
+    "Container",
+    "Tomato",
+    "Peach",
+    "Pomegranate",
+    "Bell pepper",
+    "Lemon",
+    "Grapefruit",
+    "Grape",
+    "Cucumber",
+    "Pumpkin",
+    "Strawberry",
+    "Ball",
+    "Toy",
+)
+ORANGE_MIXED_CONFOUNDERS: frozenset[str] = frozenset(
+    {"peach", "tomato", "lemon", "grapefruit", "mango"}
+)
 CLASS_PRIORITY: tuple[str, ...] = ("pear", "banana", "orange", "apple")
 
 
@@ -75,10 +98,11 @@ def download_file_with_retry(
     raise RuntimeError(f"Failed to download {url} after {retries} attempts: {last_error}")
 
 
-def load_mid_mappings(classes_csv: Path) -> tuple[dict[str, int], dict[str, str]]:
-    """Map Open Images MIDs to YOLO class IDs (0..3) and hard-negative names."""
+def load_mid_mappings(classes_csv: Path) -> tuple[dict[str, int], dict[str, str], set[str]]:
+    """Map Open Images MIDs to YOLO IDs (0..3), hard-negative names, and exclusion MIDs."""
     target_mid_to_yolo: dict[str, int] = {}
     neg_mid_to_name: dict[str, str] = {}
+    exclude_neg_mids: set[str] = set()
 
     with classes_csv.open("r", encoding="utf-8", newline="") as fh:
         reader = csv.reader(fh)
@@ -91,54 +115,80 @@ def load_mid_mappings(classes_csv: Path) -> tuple[dict[str, int], dict[str, str]
                 target_mid_to_yolo[mid] = CLASS_TO_YOLO_ID[cls_name]
             elif display_name in HARD_NEGATIVE_DISPLAY_NAMES:
                 neg_mid_to_name[mid] = display_name.lower()
+            if display_name in EXCLUDE_FROM_NEG_DISPLAY_NAMES:
+                exclude_neg_mids.add(mid)
 
     if len(target_mid_to_yolo) != len(TARGET_DISPLAY_NAMES):
         raise RuntimeError(f"Could not resolve all target MIDs: {target_mid_to_yolo}")
-    return target_mid_to_yolo, neg_mid_to_name
+    if not exclude_neg_mids:
+        raise RuntimeError("Could not resolve generic 'Fruit' exclusion MID.")
+    return target_mid_to_yolo, neg_mid_to_name, exclude_neg_mids
 
 
 def parse_annotations(
     csv_paths: dict[str, Path],
     target_mid_to_yolo: dict[str, int],
     neg_mid_to_name: dict[str, str],
+    exclude_neg_mids: set[str],
 ) -> tuple[
     dict[tuple[str, str], list[tuple[int, float, float, float, float]]],
     list[tuple[str, str, str]],
+    set[tuple[str, str]],
 ]:
     """Scan Open Images CSVs and filter strict positives and hard negatives."""
-    # Per (split, image_id) state
     valid_target_boxes: dict[tuple[str, str], list[tuple[int, float, float, float, float]]] = (
         defaultdict(list)
     )
     bad_target_images: set[tuple[str, str]] = set()
     depiction_target_images: set[tuple[str, str]] = set()
     any_target_images: set[tuple[str, str]] = set()
+    any_excluded_images: set[tuple[str, str]] = set()
     neg_candidates: dict[tuple[str, str], set[str]] = defaultdict(set)
 
     for split, csv_path in csv_paths.items():
         with csv_path.open("r", encoding="utf-8", newline="") as fh:
-            reader = csv.DictReader(fh)
-            for row in reader:
-                mid = row["LabelName"]
-                img_key = (split, row["ImageID"])
-                is_group = row.get("IsGroupOf", "0") == "1"
-                is_depiction = row.get("IsDepiction", "0") == "1"
+            reader = csv.reader(fh)
+            header = next(reader, None)
+            if not header:
+                continue
+            col_idx = {name: i for i, name in enumerate(header)}
+            idx_img = col_idx["ImageID"]
+            idx_label = col_idx["LabelName"]
+            idx_xmin = col_idx["XMin"]
+            idx_xmax = col_idx["XMax"]
+            idx_ymin = col_idx["YMin"]
+            idx_ymax = col_idx["YMax"]
+            idx_group = col_idx.get("IsGroupOf")
+            idx_depiction = col_idx.get("IsDepiction")
 
-                if mid in target_mid_to_yolo:
+            for row in reader:
+                mid = row[idx_label]
+                in_target = mid in target_mid_to_yolo
+                in_excl = mid in exclude_neg_mids
+                in_neg = mid in neg_mid_to_name
+                if not (in_target or in_excl or in_neg):
+                    continue
+
+                img_key = (split, row[idx_img])
+                if in_excl:
+                    any_excluded_images.add(img_key)
+                if in_target:
                     any_target_images.add(img_key)
+                    is_group = idx_group is not None and row[idx_group] == "1"
+                    is_depiction = idx_depiction is not None and row[idx_depiction] == "1"
                     if is_depiction:
                         depiction_target_images.add(img_key)
                     if is_group or is_depiction:
                         bad_target_images.add(img_key)
                         continue
-                    x1 = float(row["XMin"])
-                    x2 = float(row["XMax"])
-                    y1 = float(row["YMin"])
-                    y2 = float(row["YMax"])
+                    x1 = float(row[idx_xmin])
+                    x2 = float(row[idx_xmax])
+                    y1 = float(row[idx_ymin])
+                    y2 = float(row[idx_ymax])
                     if x2 <= x1 or y2 <= y1:
                         continue
                     valid_target_boxes[img_key].append((target_mid_to_yolo[mid], x1, y1, x2, y2))
-                elif mid in neg_mid_to_name:
+                elif in_neg:
                     neg_candidates[img_key].add(neg_mid_to_name[mid])
 
     positives: dict[tuple[str, str], list[tuple[int, float, float, float, float]]] = {
@@ -148,9 +198,10 @@ def parse_annotations(
     }
 
     hard_negatives: list[tuple[str, str, str]] = []
-    # Pool 1: Lemon / Grapefruit / Tomato with zero target class annotations
+    # Pool 1: Confounders with zero target class AND zero generic 'Fruit' annotations
     for (split, img_id), labels in sorted(neg_candidates.items()):
-        if (split, img_id) not in any_target_images:
+        img_key = (split, img_id)
+        if img_key not in any_target_images and img_key not in any_excluded_images:
             hard_negatives.append((split, img_id, f"confounder:{','.join(sorted(labels))}"))
 
     # Pool 2: IsDepiction==1 on target classes with zero real (IsDepiction==0) target boxes
@@ -158,7 +209,15 @@ def parse_annotations(
         if (split, img_id) not in valid_target_boxes:
             hard_negatives.append((split, img_id, "depiction_only"))
 
-    return positives, hard_negatives
+    orange_id = CLASS_TO_YOLO_ID["orange"]
+    mixed_orange_keys: set[tuple[str, str]] = {
+        key
+        for key, boxes in positives.items()
+        if any(b[0] == orange_id for b in boxes)
+        and bool(neg_candidates.get(key, set()) & ORANGE_MIXED_CONFOUNDERS)
+    }
+
+    return positives, hard_negatives, mixed_orange_keys
 
 
 def select_balanced_samples(
@@ -166,11 +225,13 @@ def select_balanced_samples(
     hard_negatives: list[tuple[str, str, str]],
     max_positives: int,
     max_negatives: int,
+    mixed_orange_keys: set[tuple[str, str]] | None = None,
+    max_mixed_orange: int = 250,
 ) -> tuple[
     list[tuple[str, str, list[tuple[int, float, float, float, float]]]],
     list[tuple[str, str, str]],
 ]:
-    """Select balanced positive images (priority: Pear and single Banana) + hard negatives."""
+    """Select balanced positive images (priority: Pear, mixed Orange, single Banana) + negatives."""
     by_class: dict[str, list[tuple[str, str, int]]] = {name: [] for name in CLASS_NAMES}
 
     for img_key, boxes in positives.items():
@@ -188,6 +249,19 @@ def select_balanced_samples(
     selected_pos: list[tuple[str, str, list[tuple[int, float, float, float, float]]]] = []
     per_class_selected: dict[str, int] = {name: 0 for name in CLASS_NAMES}
     pointers: dict[str, int] = {name: 0 for name in CLASS_NAMES}
+
+    # Include up to max_mixed_orange clean scenes with Orange + orange-like confounders
+    if mixed_orange_keys and max_mixed_orange > 0:
+        for split, img_id in sorted(mixed_orange_keys):
+            if len(selected_pos) >= max_positives or len(selected_pos) >= max_mixed_orange:
+                break
+            img_key = (split, img_id)
+            if img_key in positives and img_key not in selected_pos_keys:
+                selected_pos_keys.add(img_key)
+                boxes = positives[img_key]
+                selected_pos.append((split, img_id, boxes))
+                for b_cls, *_ in boxes:
+                    per_class_selected[CLASS_NAMES[b_cls]] += 1
 
     # Round-robin by priority so classes stay balanced and Pear / single Banana get priority
     while len(selected_pos) < max_positives:
@@ -217,19 +291,83 @@ def select_balanced_samples(
         if not added_in_round:
             break
 
-    # Hard negatives: ~70% confounders, ~30% depiction-only
-    confounders = [item for item in hard_negatives if item[2].startswith("confounder:")]
-    depictions = [item for item in hard_negatives if item[2] == "depiction_only"]
-    dep_quota = min(len(depictions), max(1, int(max_negatives * 0.3))) if max_negatives > 0 else 0
-    conf_quota = min(len(confounders), max_negatives - dep_quota)
-    selected_neg = confounders[:conf_quota] + depictions[:dep_quota]
+    # Hard negatives: ~88% uniform round-robin across confounder classes, ~12% depiction-only
+    confounders = [
+        item
+        for item in hard_negatives
+        if item[2].startswith("confounder:") and (item[0], item[1]) not in positives
+    ]
+    depictions = [
+        item
+        for item in hard_negatives
+        if item[2] == "depiction_only" and (item[0], item[1]) not in positives
+    ]
+    dep_quota = (
+        min(len(depictions), max(1, int(round(max_negatives * 0.12))))
+        if max_negatives > 0 and depictions
+        else 0
+    )
+    conf_quota = max(0, max_negatives - dep_quota)
+
+    neg_order = [name.lower() for name in HARD_NEGATIVE_DISPLAY_NAMES]
+    neg_by_class: dict[str, list[tuple[str, str, str]]] = {lbl: [] for lbl in neg_order}
+    for item in confounders:
+        labels_part = item[2].split(":", 1)[1] if ":" in item[2] else ""
+        for raw_lbl in labels_part.split(","):
+            lbl = raw_lbl.strip().lower()
+            if lbl in neg_by_class:
+                neg_by_class[lbl].append(item)
+
+    for lbl in neg_by_class:
+        neg_by_class[lbl].sort(key=lambda item: (item[2].count(","), item[0], item[1]))
+
+    selected_neg: list[tuple[str, str, str]] = []
+    selected_neg_keys: set[tuple[str, str]] = set(selected_pos_keys) | set(positives.keys())
+    neg_pointers: dict[str, int] = {lbl: 0 for lbl in neg_order}
+    neg_class_counts: dict[str, int] = {lbl: 0 for lbl in neg_order}
+
+    while len(selected_neg) < conf_quota:
+        added_neg = False
+        ordered_neg = sorted(
+            neg_order,
+            key=lambda lbl: (neg_class_counts[lbl], neg_order.index(lbl)),
+        )
+        for lbl in ordered_neg:
+            if len(selected_neg) >= conf_quota:
+                break
+            candidates = neg_by_class[lbl]
+            idx = neg_pointers[lbl]
+            while idx < len(candidates):
+                split, img_id, reason = candidates[idx]
+                idx += 1
+                if (split, img_id) not in selected_neg_keys:
+                    selected_neg_keys.add((split, img_id))
+                    selected_neg.append((split, img_id, reason))
+                    labels_part = reason.split(":", 1)[1] if ":" in reason else ""
+                    for item_lbl in labels_part.split(","):
+                        norm_lbl = item_lbl.strip().lower()
+                        if norm_lbl in neg_class_counts:
+                            neg_class_counts[norm_lbl] += 1
+                    added_neg = True
+                    break
+            neg_pointers[lbl] = idx
+        if not added_neg:
+            break
+
+    for split, img_id, reason in depictions:
+        if len(selected_neg) >= max_negatives:
+            break
+        if (split, img_id) not in selected_neg_keys:
+            selected_neg_keys.add((split, img_id))
+            selected_neg.append((split, img_id, reason))
+
     if len(selected_neg) < max_negatives:
-        remaining = [
-            item
-            for item in confounders[conf_quota:] + depictions[dep_quota:]
-            if item not in selected_neg
-        ]
-        selected_neg.extend(remaining[: max_negatives - len(selected_neg)])
+        for split, img_id, reason in confounders:
+            if len(selected_neg) >= max_negatives:
+                break
+            if (split, img_id) not in selected_neg_keys:
+                selected_neg_keys.add((split, img_id))
+                selected_neg.append((split, img_id, reason))
 
     return selected_pos, selected_neg[:max_negatives]
 
@@ -304,7 +442,13 @@ def parse_args() -> argparse.Namespace:
         help="Destination directory for downloaded images and YOLO labels.",
     )
     parser.add_argument("--max-positives", type=int, default=700, help="Max positive images.")
-    parser.add_argument("--max-negatives", type=int, default=100, help="Max hard-negative images.")
+    parser.add_argument("--max-negatives", type=int, default=600, help="Max hard-negative images.")
+    parser.add_argument(
+        "--max-mixed-orange",
+        type=int,
+        default=250,
+        help="Max clean Orange + confounder (Peach/Tomato/Lemon/Grapefruit/Mango) scenes.",
+    )
     parser.add_argument("--workers", type=int, default=16, help="Download worker threads.")
     parser.add_argument("--retries", type=int, default=3, help="HTTP retry attempts.")
     parser.add_argument("--timeout", type=float, default=30.0, help="HTTP timeout in seconds.")
@@ -313,7 +457,13 @@ def parse_args() -> argparse.Namespace:
         action="store_true",
         help="Re-download Open Images CSV metadata even if cached.",
     )
+    parser.add_argument(
+        "--include-train",
+        action="store_true",
+        help="Also download/parse Open Images V5 train-annotations-bbox.csv (~1.14 GB).",
+    )
     parser.add_argument("--meta-base-url", default=DEFAULT_META_BASE_URL)
+    parser.add_argument("--train-meta-url", default=DEFAULT_TRAIN_META_URL)
     parser.add_argument("--image-base-url", default=DEFAULT_IMAGE_BASE_URL)
     parser.add_argument("--verbose", action="store_true", help="Enable debug logging.")
     return parser.parse_args()
@@ -340,17 +490,40 @@ def main() -> int:
             logger.info("Using cached metadata: %s", dest)
         local_csvs[key] = dest
 
-    target_mid_to_yolo, neg_mid_to_name = load_mid_mappings(local_csvs["classes"])
-    logger.info("Target MIDs: %s | Negative MIDs: %s", target_mid_to_yolo, neg_mid_to_name)
+    if args.include_train:
+        train_dest = args.meta_dir / "train-annotations-bbox.csv"
+        if args.force_download_meta or not train_dest.exists():
+            logger.info("Downloading train metadata %s -> %s", args.train_meta_url, train_dest)
+            download_file_with_retry(
+                args.train_meta_url, train_dest, retries=args.retries, timeout_s=300.0
+            )
+        else:
+            logger.info("Using cached metadata: %s", train_dest)
+        local_csvs["train"] = train_dest
 
-    positives, hard_negatives = parse_annotations(
-        {"validation": local_csvs["validation"], "test": local_csvs["test"]},
+    target_mid_to_yolo, neg_mid_to_name, exclude_neg_mids = load_mid_mappings(local_csvs["classes"])
+    logger.info(
+        "Target MIDs: %s | Negative MIDs: %s | Exclude MIDs: %s",
+        target_mid_to_yolo,
+        neg_mid_to_name,
+        sorted(exclude_neg_mids),
+    )
+
+    ann_csvs = {"validation": local_csvs["validation"], "test": local_csvs["test"]}
+    if "train" in local_csvs:
+        ann_csvs["train"] = local_csvs["train"]
+
+    positives, hard_negatives, mixed_orange_keys = parse_annotations(
+        ann_csvs,
         target_mid_to_yolo=target_mid_to_yolo,
         neg_mid_to_name=neg_mid_to_name,
+        exclude_neg_mids=exclude_neg_mids,
     )
     logger.info(
-        "Filtered candidates: %d clean positives (IsGroupOf=0, IsDepiction=0), %d hard negatives",
+        "Filtered candidates: %d clean positives (IsGroupOf=0, IsDepiction=0, %d mixed Orange), "
+        "%d hard negatives",
         len(positives),
+        len(mixed_orange_keys),
         len(hard_negatives),
     )
 
@@ -359,15 +532,28 @@ def main() -> int:
         hard_negatives=hard_negatives,
         max_positives=args.max_positives,
         max_negatives=args.max_negatives,
+        mixed_orange_keys=mixed_orange_keys,
+        max_mixed_orange=args.max_mixed_orange,
+    )
+    mixed_orange_selected = sum(
+        1 for split, img_id, _ in selected_pos if (split, img_id) in mixed_orange_keys
     )
     logger.info(
-        "Selected %d positives and %d hard negatives.", len(selected_pos), len(selected_neg)
+        "Selected %d positives (%d mixed Orange+confounder) and %d hard negatives.",
+        len(selected_pos),
+        mixed_orange_selected,
+        len(selected_neg),
     )
 
     tasks: list[tuple[str, str, list[tuple[int, float, float, float, float]]]] = [
         *selected_pos,
         *((split, img_id, []) for split, img_id, _ in selected_neg),
     ]
+    expected_stems = {f"oi_{split}_{img_id}" for split, img_id, _ in tasks}
+    for folder in (out_images_dir, out_labels_dir):
+        for stale in folder.iterdir():
+            if stale.is_file() and stale.stem not in expected_stems:
+                stale.unlink(missing_ok=True)
 
     ok_count = 0
     fail_count = 0

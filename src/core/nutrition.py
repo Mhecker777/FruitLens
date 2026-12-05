@@ -21,6 +21,8 @@ class ItemNutrition(BaseModel):
     fat_g: float
     carbs_g: float
     fiber_g: float
+    vitamin_c_mg: float = 0.0
+    potassium_mg: float = 0.0
 
 
 class SceneNutrition(BaseModel):
@@ -36,6 +38,8 @@ class SceneNutrition(BaseModel):
     total_fat_g: float
     total_carbs_g: float
     total_fiber_g: float
+    total_vitamin_c_mg: float = 0.0
+    total_potassium_mg: float = 0.0
 
 
 def _validate_portion_grams(portion_grams: float, fruit_class: str) -> float:
@@ -76,6 +80,8 @@ def calculate_item_nutrition(
         fat_g=round(entry.per_100g.fat_g * factor, 2),
         carbs_g=round(entry.per_100g.carbs_g * factor, 1),
         fiber_g=round(entry.per_100g.fiber_g * factor, 1),
+        vitamin_c_mg=round(entry.per_100g.vitamin_c_mg * factor, 1),
+        potassium_mg=round(entry.per_100g.potassium_mg * factor, 1),
     )
 
 
@@ -117,4 +123,6 @@ def calculate_scene_nutrition(
         total_fat_g=round(sum(item.fat_g for item in items.values()), 2),
         total_carbs_g=round(sum(item.carbs_g for item in items.values()), 1),
         total_fiber_g=round(sum(item.fiber_g for item in items.values()), 1),
+        total_vitamin_c_mg=round(sum(item.vitamin_c_mg for item in items.values()), 1),
+        total_potassium_mg=round(sum(item.potassium_mg for item in items.values()), 1),
     )

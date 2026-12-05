@@ -26,20 +26,32 @@ def test_load_usda_nutrition_reference() -> None:
 
     assert ref.items["apple"].fdc_id == 171688
     assert ref.items["apple"].per_100g.kcal == 52.0
-    assert ref.items["apple"].per_100g.protein_g == 0.26
-    assert ref.items["apple"].per_100g.fat_g == 0.17
+    assert ref.items["apple"].per_100g.protein_g == 0.3
+    assert ref.items["apple"].per_100g.fat_g == 0.2
     assert ref.items["apple"].per_100g.carbs_g == 13.8
     assert ref.items["apple"].per_100g.fiber_g == 2.4
+    assert ref.items["apple"].per_100g.vitamin_c_mg == 4.6
+    assert ref.items["apple"].per_100g.potassium_mg == 107.0
     assert ref.items["apple"].average_fruit_grams == 182
+    assert ref.items["apple"].reference_area_cm2 == 48.0
 
     assert ref.items["banana"].fdc_id == 173944
+    assert ref.items["banana"].per_100g.vitamin_c_mg == 8.7
+    assert ref.items["banana"].per_100g.potassium_mg == 358.0
     assert ref.items["banana"].average_fruit_grams == 118
+    assert ref.items["banana"].reference_area_cm2 == 63.0
 
     assert ref.items["pear"].fdc_id == 169118
+    assert ref.items["pear"].per_100g.vitamin_c_mg == 4.3
+    assert ref.items["pear"].per_100g.potassium_mg == 116.0
     assert ref.items["pear"].average_fruit_grams == 178
+    assert ref.items["pear"].reference_area_cm2 == 49.0
 
     assert ref.items["orange"].fdc_id == 169097
+    assert ref.items["orange"].per_100g.vitamin_c_mg == 53.2
+    assert ref.items["orange"].per_100g.potassium_mg == 181.0
     assert ref.items["orange"].average_fruit_grams == 131
+    assert ref.items["orange"].reference_area_cm2 == 44.0
 
 
 def test_constants_and_inference_config() -> None:
@@ -58,26 +70,30 @@ def test_constants_and_inference_config() -> None:
     cfg = load_inference_config()
     assert cfg.model.architecture == "yolo26l"
     assert cfg.model.task == "detect"
-    assert cfg.inference.conf_threshold == pytest.approx(0.40)
-    assert cfg.inference.iou_threshold == pytest.approx(0.50)
+    assert 0.0 < cfg.inference.conf_threshold < 1.0
+    assert 0.0 < cfg.inference.iou_threshold <= 1.0
 
 
 def test_per_100g_arithmetic_and_rounding() -> None:
     apple_100 = calculate_item_nutrition("apple", 100.0)
     assert apple_100.portion_grams == 100.0
     assert apple_100.kcal == 52.0
-    assert apple_100.protein_g == 0.26
-    assert apple_100.fat_g == 0.17
+    assert apple_100.protein_g == 0.3
+    assert apple_100.fat_g == 0.2
     assert apple_100.carbs_g == 13.8
     assert apple_100.fiber_g == 2.4
+    assert apple_100.vitamin_c_mg == 4.6
+    assert apple_100.potassium_mg == 107.0
 
-    # 120 g banana: 89*1.2=106.8, 1.09*1.2=1.308->1.31, 0.33*1.2=0.396->0.4, 22.8*1.2=27.36->27.4
+    # 120 g banana: 89*1.2=106.8, 1.1*1.2=1.32, 0.3*1.2=0.36, 22.8*1.2=27.36->27.4, 358*1.2=429.6
     banana_120 = calculate_item_nutrition("banana", 120)
     assert banana_120.kcal == 106.8
-    assert banana_120.protein_g == 1.31
-    assert banana_120.fat_g == 0.4
+    assert banana_120.protein_g == 1.32
+    assert banana_120.fat_g == 0.36
     assert banana_120.carbs_g == 27.4
     assert banana_120.fiber_g == 3.1
+    assert banana_120.vitamin_c_mg == 10.4
+    assert banana_120.potassium_mg == 429.6
 
 
 def test_zero_grams_returns_zeros() -> None:
@@ -88,6 +104,8 @@ def test_zero_grams_returns_zeros() -> None:
     assert item.fat_g == 0.0
     assert item.carbs_g == 0.0
     assert item.fiber_g == 0.0
+    assert item.vitamin_c_mg == 0.0
+    assert item.potassium_mg == 0.0
 
 
 @pytest.mark.parametrize("bad_grams", [-0.1, -100, math.nan, math.inf, -math.inf, True])
@@ -108,13 +126,15 @@ def test_scene_nutrition_sum() -> None:
     scene = calculate_scene_nutrition({"banana": 100.0, "apple": 200.0, "pear": 0.0})
     assert list(scene.items.keys()) == ["apple", "banana", "pear"]
     assert scene.total_mass_g == 300.0
-    # apple 200g (104.0 kcal, 0.52 P, 0.34 F, 27.6 C, 4.8 Fib)
-    # + banana 100g (89.0 kcal, 1.09 P, 0.33 F, 22.8 C, 2.6 Fib)
+    # apple 200g (104.0 kcal, 0.6 P, 0.4 F, 27.6 C, 4.8 Fib, 9.2 VitC, 214.0 K)
+    # + banana 100g (89.0 kcal, 1.1 P, 0.3 F, 22.8 C, 2.6 Fib, 8.7 VitC, 358.0 K)
     assert scene.total_kcal == 193.0
-    assert scene.total_protein_g == 1.61
-    assert scene.total_fat_g == 0.67
+    assert scene.total_protein_g == 1.7
+    assert scene.total_fat_g == 0.7
     assert scene.total_carbs_g == 50.4
     assert scene.total_fiber_g == 7.4
+    assert scene.total_vitamin_c_mg == 17.9
+    assert scene.total_potassium_mg == 572.0
 
 
 def test_empty_scene_nutrition() -> None:

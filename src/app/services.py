@@ -10,7 +10,7 @@ import re
 import shutil
 import time
 import uuid
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any, Literal
 
@@ -20,11 +20,13 @@ from src.app.repository import SceneRepository
 from src.app.schemas import (
     AnalyzeResponse,
     DetectionDTO,
+    DiaryMetricProgress,
     HealthResponse,
     SaveSceneRequest,
     SceneDetail,
     SceneListResponse,
     SceneSummary,
+    TodayDiaryResponse,
 )
 from src.core.config import (
     InferenceConfig,
@@ -35,6 +37,7 @@ from src.core.config import (
 )
 from src.core.constants import CLASS_NAMES
 from src.core.nutrition import SceneNutrition, calculate_scene_nutrition
+from src.ml.weight_estimator import estimate_scene_weights
 
 logger = logging.getLogger("fruitlens.app.services")
 
@@ -59,9 +62,26 @@ class DetectorUnavailableError(RuntimeError):
     """Raised when inference is requested while the detector is not loaded (HTTP 503)."""
 
 
+DAILY_NORM_KCAL = 2000.0
+DAILY_NORM_VITAMIN_C_MG = 90.0
+DAILY_NORM_POTASSIUM_MG = 3500.0
+DAILY_NORM_FIBER_G = 30.0
+
+
+def _pick_metric(row: dict[str, Any], nutrition_raw: dict[str, Any], key: str) -> float:
+    col_val = row.get(key)
+    raw_val = nutrition_raw.get(key)
+    if col_val is not None and (float(col_val) > 0.0 or not raw_val):
+        return float(col_val)
+    return float(raw_val or 0.0)
+
+
 def _row_to_summary(row: dict[str, Any]) -> SceneSummary:
-    nutrition_raw = json.loads(row["nutrition_json"])
-    total_mass_g = nutrition_raw.get("total_mass_g")
+    nutrition_raw = json.loads(row["nutrition_json"] or "{}")
+    total_mass_g = _pick_metric(row, nutrition_raw, "total_mass_g")
+    total_kcal = row["total_kcal"]
+    if total_kcal is None and "total_kcal" in nutrition_raw:
+        total_kcal = float(nutrition_raw.get("total_kcal", 0.0) or 0.0)
     image_filename = Path(row["image_rel_path"]).name
     return SceneSummary(
         id=row["id"],
@@ -82,8 +102,47 @@ def _row_to_summary(row: dict[str, Any]) -> SceneSummary:
             "orange": int(row["count_orange"]),
         },
         total_count=int(row["total_count"]),
-        total_kcal=row["total_kcal"],
-        total_mass_g=float(total_mass_g) if total_mass_g is not None else None,
+        total_kcal=float(total_kcal) if total_kcal is not None else None,
+        total_mass_g=total_mass_g,
+        total_protein_g=_pick_metric(row, nutrition_raw, "total_protein_g"),
+        total_fat_g=_pick_metric(row, nutrition_raw, "total_fat_g"),
+        total_carbs_g=_pick_metric(row, nutrition_raw, "total_carbs_g"),
+        total_fiber_g=_pick_metric(row, nutrition_raw, "total_fiber_g"),
+        total_vitamin_c_mg=_pick_metric(row, nutrition_raw, "total_vitamin_c_mg"),
+        total_potassium_mg=_pick_metric(row, nutrition_raw, "total_potassium_mg"),
+    )
+
+
+def build_diet_recommendation(
+    scenes_count: int,
+    vitamin_c_mg: float,
+    potassium_mg: float,
+    fiber_g: float,
+) -> str:
+    """Return a deterministic rule-based diet hint from today's micronutrient totals."""
+    if scenes_count == 0:
+        return (
+            "Сегодня приёмов пищи ещё не было. Просканируйте фрукты на вкладке "
+            "«Анализ фото», чтобы увидеть дневной баланс витаминов"
+        )
+    if (vitamin_c_mg / DAILY_NORM_VITAMIN_C_MG) < 0.50:
+        missing_vit_c = max(1, round(DAILY_NORM_VITAMIN_C_MG - vitamin_c_mg))
+        return (
+            f"Не хватает {missing_vit_c} мг витамина C до суточной нормы — "
+            "добавьте 1 средний апельсин (~70 мг)"
+        )
+    if (potassium_mg / DAILY_NORM_POTASSIUM_MG) < 0.40:
+        return "Для поддержки энергии и баланса калия добавьте 1 банан (~422 мг калия)"
+    if (fiber_g / DAILY_NORM_FIBER_G) < 0.40:
+        missing_fiber = max(0.1, round(DAILY_NORM_FIBER_G - fiber_g, 1))
+        missing_str = f"{missing_fiber:.1f}".rstrip("0").rstrip(".")
+        return (
+            f"До дневной нормы клетчатки не хватает {missing_str} г — "
+            "отлично подойдёт 1 груша или яблоко (~4.5–5.5 г клетчатки)"
+        )
+    return (
+        "Отличный витаминный баланс за сегодня! "
+        "Вы уже закрыли основную норму фруктовых нутриентов"
     )
 
 
@@ -197,6 +256,7 @@ class SceneService:
             getattr(self.detector, "conf_threshold", self.inference_config.inference.conf_threshold)
         )
         clean_filename = Path(filename or "upload.jpg").name
+        weight_result = estimate_scene_weights(rgb, det_result.detections, self.nutrition_ref)
 
         detections_dto = [
             DetectionDTO(
@@ -204,8 +264,10 @@ class SceneService:
                 class_name=d.class_name,
                 confidence=d.confidence,
                 bbox_xyxy=list(d.bbox_xyxy),
+                estimated_grams=w.estimated_grams,
+                caliber=w.caliber,
             )
-            for d in det_result.detections
+            for d, w in zip(det_result.detections, weight_result.per_detection, strict=True)
         ]
 
         staged_payload = {
@@ -219,6 +281,8 @@ class SceneService:
             "counts": det_result.counts,
             "total_count": det_result.total_count,
             "detections": [d.model_dump() for d in detections_dto],
+            "estimated_portion_grams": weight_result.portion_grams_by_class,
+            "estimated_calibers": weight_result.caliber_by_class,
         }
         tmp_json_path.write_text(
             json.dumps(staged_payload, indent=2, ensure_ascii=False), encoding="utf-8"
@@ -238,6 +302,8 @@ class SceneService:
             counts=det_result.counts,
             total_count=det_result.total_count,
             detections=detections_dto,
+            estimated_portion_grams=weight_result.portion_grams_by_class,
+            estimated_calibers=weight_result.caliber_by_class,
         )
 
     def get_tmp_image_path(self, upload_id: str) -> Path:
@@ -304,6 +370,13 @@ class SceneService:
             "detections_json": json.dumps(staged["detections"], ensure_ascii=False),
             "nutrition_json": nutrition.model_dump_json(),
             "total_kcal": float(nutrition.total_kcal),
+            "total_mass_g": float(nutrition.total_mass_g),
+            "total_protein_g": float(nutrition.total_protein_g),
+            "total_fat_g": float(nutrition.total_fat_g),
+            "total_carbs_g": float(nutrition.total_carbs_g),
+            "total_fiber_g": float(nutrition.total_fiber_g),
+            "total_vitamin_c_mg": float(nutrition.total_vitamin_c_mg),
+            "total_potassium_mg": float(nutrition.total_potassium_mg),
         }
 
         try:
@@ -315,6 +388,77 @@ class SceneService:
         tmp_img_path.unlink(missing_ok=True)
         tmp_json_path.unlink(missing_ok=True)
         return _row_to_detail(stored)
+
+    def get_today_diary(self, tz_offset_minutes: int | None = None) -> TodayDiaryResponse:
+        """Aggregate all saved scenes for today's calendar date into nutrition progress."""
+        tz = (
+            timezone(timedelta(minutes=tz_offset_minutes))
+            if tz_offset_minutes is not None
+            else (datetime.now().astimezone().tzinfo or UTC)
+        )
+        today_date = datetime.now(tz).date()
+
+        scenes_count = 0
+        total_count = 0
+        total_mass_g = 0.0
+        total_kcal = 0.0
+        total_vit_c = 0.0
+        total_potassium = 0.0
+        total_fiber = 0.0
+
+        for row in self.repository.list_scenes_nutrition_rows():
+            try:
+                created_dt = datetime.fromisoformat(str(row["created_at"]))
+            except ValueError:
+                continue
+            if created_dt.tzinfo is None:
+                created_dt = created_dt.replace(tzinfo=UTC)
+            if created_dt.astimezone(tz).date() != today_date:
+                continue
+
+            nutrition_raw = json.loads(row.get("nutrition_json") or "{}")
+            scenes_count += 1
+            total_count += int(row.get("total_count", 0) or 0)
+            total_mass_g += _pick_metric(row, nutrition_raw, "total_mass_g")
+            row_kcal = row.get("total_kcal")
+            total_kcal += float(
+                row_kcal if row_kcal is not None else (nutrition_raw.get("total_kcal") or 0.0)
+            )
+            total_vit_c += _pick_metric(row, nutrition_raw, "total_vitamin_c_mg")
+            total_potassium += _pick_metric(row, nutrition_raw, "total_potassium_mg")
+            total_fiber += _pick_metric(row, nutrition_raw, "total_fiber_g")
+
+        def _make_progress(current: float, target: float, decimals: int) -> DiaryMetricProgress:
+            rounded = round(current, decimals)
+            pct = round((current / target) * 100.0) if target > 0 else 0
+            return DiaryMetricProgress(
+                current=rounded,
+                target=target,
+                percent=pct,
+                achieved=pct >= 80,
+            )
+
+        kcal_prog = _make_progress(total_kcal, DAILY_NORM_KCAL, 1)
+        vit_c_prog = _make_progress(total_vit_c, DAILY_NORM_VITAMIN_C_MG, 1)
+        pot_prog = _make_progress(total_potassium, DAILY_NORM_POTASSIUM_MG, 1)
+        fib_prog = _make_progress(total_fiber, DAILY_NORM_FIBER_G, 1)
+
+        return TodayDiaryResponse(
+            date=today_date.isoformat(),
+            scenes_count=scenes_count,
+            total_count=total_count,
+            total_mass_g=round(total_mass_g, 1),
+            kcal=kcal_prog,
+            vitamin_c_mg=vit_c_prog,
+            potassium_mg=pot_prog,
+            fiber_g=fib_prog,
+            recommendation=build_diet_recommendation(
+                scenes_count=scenes_count,
+                vitamin_c_mg=total_vit_c,
+                potassium_mg=total_potassium,
+                fiber_g=total_fiber,
+            ),
+        )
 
     def list_scenes(
         self,
@@ -403,6 +547,9 @@ class SceneService:
                 "total_protein_g",
                 "total_fat_g",
                 "total_carbs_g",
+                "total_fiber_g",
+                "total_vitamin_c_mg",
+                "total_potassium_mg",
                 "detections_summary",
             ]
         )
@@ -428,6 +575,9 @@ class SceneService:
                     item.nutrition.total_protein_g,
                     item.nutrition.total_fat_g,
                     item.nutrition.total_carbs_g,
+                    item.nutrition.total_fiber_g,
+                    item.nutrition.total_vitamin_c_mg,
+                    item.nutrition.total_potassium_mg,
                     det_summary,
                 ]
             )

@@ -11,7 +11,7 @@ from PIL import Image
 
 from src.app.main import create_app
 from src.app.routes import get_scene_service
-from src.app.services import SceneService
+from src.app.services import SceneService, build_diet_recommendation
 from src.core.config import ProjectPaths
 
 
@@ -39,14 +39,26 @@ def test_health_and_nutrition_reference(api_client: TestClient) -> None:
     assert root_resp.status_code == 200
     assert "FruitLens" in root_resp.text
     assert "http://" not in root_resp.text and "https://" not in root_resp.text
+    assert "toggle-confidence" in root_resp.text
+    assert "btn-reset-medium" in root_resp.text
+    assert "today-diary-card" in root_resp.text
+    assert "tech-badge" not in root_resp.text
+    assert "meta-resolution" not in root_resp.text
+    assert "badge-latency" not in root_resp.text
+    assert "history-sort" in root_resp.text
+    assert "btn-copy-summary" in root_resp.text
 
     css_resp = api_client.get("/static/styles.css")
     assert css_resp.status_code == 200
     assert "--color-apple" in css_resp.text
+    assert ".macro-balance-bar" in css_resp.text
 
     js_resp = api_client.get("/static/app.js")
     assert js_resp.status_code == 200
     assert "FruitCanvasRenderer" in js_resp.text
+    assert "getSuggestedGrams" in js_resp.text
+    assert "sortHistoryItems" in js_resp.text
+    assert "setHighlightedClass" in js_resp.text
 
     health_resp = api_client.get("/api/health")
     assert health_resp.status_code == 200
@@ -134,6 +146,9 @@ def test_full_lifecycle_analyze_save_list_detail_media_export_delete(
     assert a1.status_code == 200
     analyze1 = a1.json()
     assert analyze1["total_count"] == 2
+    assert set(analyze1["estimated_portion_grams"].keys()) == {"apple", "banana"}
+    assert analyze1["estimated_portion_grams"]["apple"] > 0
+    assert analyze1["detections"][0]["caliber"] in {"small", "medium", "large"}
 
     # Preview tmp image is accessible
     tmp_resp = api_client.get(analyze1["preview_url"])
@@ -160,6 +175,17 @@ def test_full_lifecycle_analyze_save_list_detail_media_export_delete(
     assert scene1["counts"] == {"apple": 1, "banana": 1, "pear": 0, "orange": 0}
     assert scene1["total_kcal"] == 141.0  # 52.0 + 89.0
     assert scene1["nutrition"]["total_mass_g"] == 200.0
+    assert scene1["total_vitamin_c_mg"] == 13.3  # 4.6 + 8.7
+    assert scene1["total_potassium_mg"] == 465.0  # 107.0 + 358.0
+
+    # Today diary reflects saved scene immediately
+    diary_resp = api_client.get("/api/diary/today?tz_offset_minutes=0")
+    assert diary_resp.status_code == 200
+    diary = diary_resp.json()
+    assert diary["scenes_count"] == 1
+    assert diary["kcal"]["current"] == 141.0
+    assert diary["vitamin_c_mg"]["current"] == 13.3
+    assert diary["potassium_mg"]["current"] == 465.0
 
     # 3. Analyze & save an empty scene (0 objects)
     black_bytes = _encode_image(160, 120, fmt="JPEG", color=(0, 0, 0))
@@ -239,3 +265,22 @@ def test_dependency_override_supported(temp_paths: ProjectPaths, fake_detector) 
         resp = client.get("/api/health")
         assert resp.status_code == 200
         app.dependency_overrides.clear()
+
+
+def test_deterministic_diet_recommendation_branches(api_client: TestClient) -> None:
+    empty_diary = api_client.get("/api/diary/today").json()
+    assert empty_diary["scenes_count"] == 0
+    assert "Сегодня приёмов пищи ещё не было" in empty_diary["recommendation"]
+
+    assert "витамина C" in build_diet_recommendation(
+        1, vitamin_c_mg=20.0, potassium_mg=500.0, fiber_g=5.0
+    )
+    assert "добавьте 1 банан" in build_diet_recommendation(
+        1, vitamin_c_mg=70.0, potassium_mg=500.0, fiber_g=5.0
+    )
+    assert "клетчатки" in build_diet_recommendation(
+        1, vitamin_c_mg=70.0, potassium_mg=2000.0, fiber_g=5.0
+    )
+    assert "Отличный витаминный баланс" in build_diet_recommendation(
+        1, vitamin_c_mg=75.0, potassium_mg=2000.0, fiber_g=15.0
+    )
