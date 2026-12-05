@@ -51,6 +51,7 @@ def test_health_and_nutrition_reference(api_client: TestClient) -> None:
     assert "retail-audit-card" in root_resp.text
     assert "btn-retail-draw-zone" in root_resp.text
     assert "retail-misplaced-banner" in root_resp.text
+    assert "btn-download-canvas" in root_resp.text
 
     css_resp = api_client.get("/static/styles.css")
     assert css_resp.status_code == 200
@@ -65,6 +66,7 @@ def test_health_and_nutrition_reference(api_client: TestClient) -> None:
     assert "setHighlightedClass" in js_resp.text
     assert "computeRetailZones" in js_resp.text
     assert "computeMisplacedDetections" in js_resp.text
+    assert "saveRetailConfig" in js_resp.text
 
     health_resp = api_client.get("/api/health")
     assert health_resp.status_code == 200

@@ -1,9 +1,9 @@
 # FruitLens — Локальный визуальный учёт фруктов, КБЖУ и аудит витрин
 
-> **Tag:** `v1.0-submission` *(фиксируется после завершения Stage 2 и заморозки `weights/best.pt`)*  
-> **Commit:** `c241a92` *(обновляется при финальном теге)*  
+> **Tag:** `v1.0-submission` *(финальная версия к сдаче)*  
+> **Commit:** `2b2d729` *(фиксация замороженных весов Stage 2; актуальный коммит релиза привязан к тегу `v1.0-submission`)*  
 > **Frozen Config:** [`configs/inference.yaml`](configs/inference.yaml)  
-> **Weights SHA-256:** `384013b93c4a9532c8625bab692f370b5546a5617ef0b5230a126315864a4f11` *(текущий Stage 1 `weights/stage1_ext.pt`; обновится на `weights/best.pt` после `scripts/tune_threshold.py`)*
+> **Weights SHA-256:** `4e791fb2249eca720cf7f9b8f2b4db3c3b6e9d738bab72fcac226dd971196a8f` *(`weights/best.pt`, `yolo26l`, `conf_threshold: 0.54`)*
 
 ---
 
@@ -22,11 +22,12 @@
   3. **Сохранение:** атомарная запись анализа (`Analyze -> Atomic Save`) в локальную SQLite-базу (`storage/fruitlens.db`) и JPEG-изображения в `storage/images/`.
   4. **История:** вкладка «История и экспорт», сохраняющаяся между перезапусками, с фильтрацией по классу и пустым сценам (`fruit=empty`), поиском, детальным просмотром и удалением.
   5. **Экспорт:** выгрузка выбранных сцен или всей истории в `CSV` (`utf-8-sig`) и `JSON`.
-- **Продуктовые расширения:**
+- **Дополнительное управление и продуктовые расширения:**
   - **Расчёт КБЖУ и микронутриентов:** по локальному справочнику **USDA FoodData Central (SR Legacy)** ([`configs/nutrition_usda.json`](configs/nutrition_usda.json)) с базой **на 100 г съедобной части**; явная атрибуция источника отображается в интерфейсе (`#usda-source-visible`).
   - **Автооценка массы плода (`src/ml/weight_estimator.py`) и ручная корректировка:** детерминированная оценка массы и калибра (`small` / `medium` / `large`) через Lab+Otsu контуры и `minAreaRect` внутри каждого bbox + 1-клик подстановка средних ориентиров USDA, переключатель калибра (`0.75×` / `1.0×` / `1.25×`) и ручной ввод граммов пользователем.
   - **Трекер дня (`/api/diary/today`):** агрегирует потреблённые за текущие сутки калории, белки/жиры/углеводы, клетчатку, витамин C и калий с детерминированной подсказкой по балансу рациона.
-  - **Режим аудита витрины (`Витрина (Магазин)`):** виртуальные зоны на Canvas (`2_rows`, `3_rows`, `grid_2x2`, `full`), учёт нормы по каждой зоне и расчёт заполняемости в `%`.
+  - **Режим аудита витрины (`Витрина (Магазин)`):** быстрые шаблоны (`2_rows`, `3_rows`, `grid_2x2`, `full`) или **ручное рисование полок мышью прямо на Canvas**, индивидуальная норма и привязка каждой полки к целевому фрукту, автоматическая подсветка пересортицы (`⚠ Не там` красной рамкой на фото и в отчёте) и сохранение конфигурации полок в `localStorage`.
+  - **Выгрузка кадра с разметкой (`Скачать PNG`):** сохранение снимка Canvas с рамками, зонами полок и предупреждениями одним кликом.
 
 ---
 
@@ -159,8 +160,10 @@ hackaton_AIRI/
 ## 5. Модель и обучение
 
 - **Архитектура:** `YOLO26l` (`ultralytics`, задача строго `detect` — чистая детекция рамок без масок и полигонов).
-- **Stage 1 (`weights/stage1_ext.pt`):** обучен на внешних данных (`25` эпох, журналы в [`artifacts/training/stage1/`](artifacts/training/stage1/)), итоговые валидационные метрики по [`artifacts/training/stage1/results.csv`](artifacts/training/stage1/results.csv): `mAP50 = 0.72624`, `mAP50-95 = 0.5345`, `Precision = 0.74649`, `Recall = 0.66169`.
-- **Stage 2 (`weights/best.pt`):** дообучение с `weights/stage1_ext.pt` на `configs/data_stage2.yaml` (`own_train` + отобранные внешние позитивы и хард-негативы, валидация на `own_val`) — *в процессе обучения на GPU перед финальной заморозкой конфига*.
+- **Stage 1 (`weights/stage1_ext.pt`):** базовое обучение на внешних данных (`25` эпох, журналы в [`artifacts/training/stage1/`](artifacts/training/stage1/)), итоговые валидационные метрики в [`artifacts/training/stage1/results.csv`](artifacts/training/stage1/results.csv): `mAP50 = 0.72624`, `mAP50-95 = 0.5345`, `Precision = 0.74649`, `Recall = 0.66169`.
+- **Stage 2 (`weights/best.pt`, замороженная модель):** дообучение с `weights/stage1_ext.pt` на [`configs/data_stage2.yaml`](configs/data_stage2.yaml) (`own_train` + отобранные внешние позитивы и хард-негативы; `val = own_val`), `10` эпох, `batch=8`, `freeze=10`, `AdamW`, `lr0=5e-05`, `lrf=0.1`, `mosaic=0.25`, `close_mosaic=4`, `mixup=0.0`, `erasing=0.0`.
+  - Кривые и отчёты Stage 2: [`artifacts/training/stage2/results.csv`](artifacts/training/stage2/results.csv), [`results.png`](artifacts/training/stage2/results.png), [`BoxPR_curve.png`](artifacts/training/stage2/BoxPR_curve.png), [`confusion_matrix_normalized.png`](artifacts/training/stage2/confusion_matrix_normalized.png), [`args.yaml`](artifacts/training/stage2/args.yaml).
+  - Подбор порога на `own_val`: [`reports/final_own_val/threshold_sweep.png`](reports/final_own_val/threshold_sweep.png) — выбран **`conf_threshold = 0.54`** (зафиксирован вместе с `weights_sha256` в [`configs/inference.yaml`](configs/inference.yaml)).
 
 ```bash
 # 1. Подготовка собственных фото и групповой аудит/сплит
@@ -170,10 +173,10 @@ PYTORCH_ENABLE_MPS_FALLBACK=1 MPLBACKEND=Agg .venv/bin/python -m scripts.split_a
 
 # 2. Сборка Stage 2 и дообучение от weights/stage1_ext.pt
 PYTORCH_ENABLE_MPS_FALLBACK=1 MPLBACKEND=Agg .venv/bin/python -m scripts.build_training_dataset --stage 2
-PYTORCH_ENABLE_MPS_FALLBACK=1 MPLBACKEND=Agg .venv/bin/python -m scripts.train --stage 2 --data-yaml configs/data_stage2.yaml --batch 8
+PYTORCH_ENABLE_MPS_FALLBACK=1 MPLBACKEND=Agg .venv/bin/python -m scripts.train --stage 2 --data-yaml configs/data_stage2.yaml --batch 8 --epochs 10
 
 # 3. Подбор рабочего порога строго на data/own_val и заморозка configs/inference.yaml
-PYTORCH_ENABLE_MPS_FALLBACK=1 MPLBACKEND=Agg .venv/bin/python -m scripts.tune_threshold --own-val-dir data/own_val
+PYTORCH_ENABLE_MPS_FALLBACK=1 MPLBACKEND=Agg .venv/bin/python -m scripts.tune_threshold --own-val-dir data/own_val --out-dir reports/final_own_val
 ```
 
 ---
@@ -191,20 +194,29 @@ PYTORCH_ENABLE_MPS_FALLBACK=1 MPLBACKEND=Agg .venv/bin/python -m scripts.evaluat
 PYTORCH_ENABLE_MPS_FALLBACK=1 MPLBACKEND=Agg .venv/bin/python -m scripts.predict_dataset --images-dir <ORGANIZER_DIR> --out-dir reports/organizer_run --also-coco-full
 ```
 
-### Результаты на `own_val` (`165` кадров, `IoU = 0.50`)
-*Заполняется по завершении обучения Stage 2 и выполнения `scripts/evaluate.py`:*
+### Результаты на собственной отложенной выборке `own_val` (`165` кадров, `33` негатива, `IoU = 0.50`)
+Данные из [`reports/baseline_own_val/metrics_table.md`](reports/baseline_own_val/metrics_table.md), [`reports/stage1_own_val/metrics_table.md`](reports/stage1_own_val/metrics_table.md) и [`reports/final_own_val/metrics_table.md`](reports/final_own_val/metrics_table.md) (стенд прогона отчётов: Windows 11, 16 CPU cores, 31.12 GB RAM, `cuda`):
 
 | Модель | Порог `conf` | `mAP50` | `mAP50:95` | `Macro F1` | `Empty Clean Rate` | `MAE total` | Latency (mean / p95) |
 |---|---:|---:|---:|---:|---:|---:|---:|
-| Zero-Shot (`yolov8l-oiv7.pt`) | 0.40 | `[Pending]` | `[Pending]` | `[Pending]` | `[Pending]` | `[Pending]` | `[Pending]` |
-| Stage 1 (`weights/stage1_ext.pt`) | `[Pending]` | `[Pending]` | `[Pending]` | `[Pending]` | `[Pending]` | `[Pending]` | `[Pending]` |
-| **Final Stage 2 (`weights/best.pt`)** | **`[Pending]`** | **`[Pending]`** | **`[Pending]`** | **`[Pending]`** | **`[Pending]`** | **`[Pending]`** | **`[Pending]`** |
+| Zero-Shot (`yolov8l-oiv7.pt`) | 0.40 | 0.8225 | 0.7903 | 0.7334 | 1.0000 | 0.4848 | 31.5 / 35.4 ms (31.7 FPS) |
+| Stage 1 (`weights/stage1_ext.pt`) | 0.45 | 0.8778 | 0.5857 | 0.8128 | 0.8485 | 0.2485 | 38.6 / 44.5 ms (25.9 FPS) |
+| **Final Stage 2 (`weights/best.pt`)** | **0.54** | **0.8965** | **0.6075** | **0.8480** | **0.9394** | **0.2364** | **22.8 / 24.6 ms (43.8 FPS)** |
 
-**Поклассовые метрики Final Stage 2 на `own_val` (`IoU = 0.50`):** `[Pending после Stage 2]`.
+**Поклассовые метрики Final Stage 2 на `own_val` (`conf = 0.54`, `IoU = 0.50`, `Micro P = 0.9135`, `Micro R = 0.8370`, `MAE macro class = 0.0742`):**
 
-### Результаты на наборе организаторов
-- *Заполняется непосредственно после запуска `scripts/predict_dataset.py` с замороженным [`configs/inference.yaml`](configs/inference.yaml).*
-- **Стенды:** MacBook Pro 16" Apple M4 Max (36 GB RAM, MPS) — инференс и разработка; ASUS (NVIDIA RTX 5060, CUDA `cu128`) — обучение Stage 2.
+| Класс | `TP` | `FP` | `FN` | `Precision` | `Recall` | `F1` | `MAE` |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| `apple` | 89 | 2 | 17 | 0.9780 | 0.8396 | 0.9036 | 0.1152 |
+| `banana` | 51 | 5 | 11 | 0.9107 | 0.8226 | 0.8644 | 0.0727 |
+| `pear` | 36 | 3 | 8 | 0.9231 | 0.8182 | 0.8675 | 0.0545 |
+| `orange` | 14 | 8 | 1 | 0.6364 | 0.9333 | 0.7568 | 0.0545 |
+
+**Дополнительный замер скорости замороженной модели на MacBook Pro 16" Apple M4 Max** (`36.0 GB RAM`, `14 CPU cores`, `device=mps`, `40` кадров `own_val`, `warmup=5`):  
+`mean = 32.05 ms`, `median = 30.08 ms`, `p95 = 31.98 ms` (**`31.2 FPS`**).
+
+### Результаты на наборе организаторов (`100` фото)
+- *Набор организаторов открывается за 2 часа до защиты (6 декабря 2026). Модель (`weights/best.pt`), `SHA-256` и `conf_threshold = 0.54` уже заморожены в [`configs/inference.yaml`](configs/inference.yaml); дообучение и подбор порога на наборе организаторов запрещены.*
 
 ---
 
@@ -212,7 +224,6 @@ PYTORCH_ENABLE_MPS_FALLBACK=1 MPLBACKEND=Agg .venv/bin/python -m scripts.predict
 
 ```bash
 .venv/bin/ruff check src scripts tests
-PYTORCH_ENABLE_MPS_FALLBACK=1 MPLBACKEND=Agg .venv/bin/pytest -v -m "not slow"
 PYTORCH_ENABLE_MPS_FALLBACK=1 MPLBACKEND=Agg .venv/bin/pytest -v
 ```
 
@@ -224,22 +235,40 @@ PYTORCH_ENABLE_MPS_FALLBACK=1 MPLBACKEND=Agg .venv/bin/pytest -v
 - [`tests/test_repository.py`](tests/test_repository.py) — сохранность SQLite между закрытиями/перезапусками, автоматическая миграция колонок, фильтры `fruit` и поиск.
 - [`tests/test_api.py`](tests/test_api.py) — интеграционные тесты FastAPI (`TestClient`), оффлайн UI и блок `#usda-source-visible`, валидация EXIF JPEG/PNG и отказы `400`, полный жизненный цикл `analyze -> save -> list -> detail -> media -> export -> delete`, расчёт диетологических советов.
 - [`tests/test_predict_dataset.py`](tests/test_predict_dataset.py) — отказ `exit 1` при пустом или неверном `weights_sha256`, полный экспорт 5 форматов, `run_metadata.json` и визуализаций.
-- [`tests/test_smoke_model.py`](tests/test_smoke_model.py) (`@pytest.mark.slow`) — smoke-тест реального инференса замороженной модели с проверкой `weights_sha256`.
+- [`tests/test_smoke_model.py`](tests/test_smoke_model.py) (`@pytest.mark.slow`) — smoke-тест реального инференса замороженных весов [`weights/best.pt`](weights/best.pt) с проверкой `weights_sha256`.
 
 **Последний зафиксированный прогон на MacBook Pro M4 Max:**
 - `.venv/bin/ruff check src scripts tests` — **`All checks passed!`**
-- `PYTORCH_ENABLE_MPS_FALLBACK=1 MPLBACKEND=Agg .venv/bin/pytest -v -m "not slow"` — **`37 passed, 1 deselected`** *(тест `slow` запускается после заморозки `weights/best.pt`)*.
+- `PYTORCH_ENABLE_MPS_FALLBACK=1 MPLBACKEND=Agg .venv/bin/pytest -v` — **`38 passed in 1.73s`** *(включая `tests/test_smoke_model.py`)*.
 
 ---
 
 ## 8. Демонстрация и ограничения
 
-- **Скриншоты интерфейса:** `[TODO — Блок 3: добавить скриншоты в reports/screenshots/ для режимов «Дневник (ЗОЖ)», «Витрина (Магазин)» и «История и экспорт»]`.
-- **Галерея ошибок `own_val` (`top_fp` / `top_fn` / `best_hard`):** `[TODO — будет сгенерирована scripts/evaluate.py --mode final после Stage 2]`.
+- **Сценарий демонстрации приложения:**
+  1. Загрузка фото на вкладке **«Анализ фото»** → отображение bbox-рамок, счётчиков и детерминированной автооценки массы с возможностью ручной правки под КБЖУ и витамины USDA (`Дневник (ЗОЖ)`).
+  2. Переключение в **«Витрина (Магазин)»** → выбор шаблона или ручное рисование полок на Canvas, выбор целевого фрукта на полку, автоматическое выявление пересортицы (`⚠ Не там`), сохранение конфигурации полок в `localStorage` и выгрузка разметки кнопкой **«Скачать PNG»**.
+  3. Сохранение сцены в SQLite (`storage/fruitlens.db`) → просмотр во вкладке **«История и экспорт»** (сохраняется после перезапуска), фильтрация и выгрузка в `CSV` / `JSON`.
+- **Галерея ошибок `own_val` (`top_fp` / `top_fn` / `best_hard`) в [`reports/final_own_val/errors/`](reports/final_own_val/errors/):**
+  - *Сложный успех:* [`best_hard_01_scene_01_kitchen__0130.jpg`](reports/final_own_val/errors/best_hard_01_scene_01_kitchen__0130.jpg) — плотная связка из `6` бананов на тарелке (`TP=6, FP=0, FN=0`), каждый банан выделен отдельной рамкой.
+  - *Ложное срабатывание (`FP`):* [`top_fp_03_neg_04_other__0003.jpg`](reports/final_own_val/errors/top_fp_03_neg_04_other__0003.jpg) — гладкий круглый оранжевый предмет на столе классифицирован как `orange (0.72)`.
+  - *Пропуск (`FN`) при окклюзии:* [`top_fn_01_scene_01_kitchen__0078.jpg`](reports/final_own_val/errors/top_fn_01_scene_01_kitchen__0078.jpg) — апельсин, лежащий поверх связки бананов на пёстрой скатерти (`TP=2, FP=1, FN=3`).
+- **Скриншоты интерфейса ([`reports/screenshots/`](reports/screenshots/)):**
+  - *Режим «Дневник (ЗОЖ)»* ([`01_diary.png`](reports/screenshots/01_diary.png) — рамки, счётчики, оценка массы и КБЖУ USDA):
+
+    ![Режим Дневник (ЗОЖ)](reports/screenshots/01_diary.png)
+
+  - *Режим «Витрина (Магазин)»* ([`02_retail.png`](reports/screenshots/02_retail.png) — целевой фрукт `apple` для Полки 1 и красная подсветка пересортицы):
+
+    ![Режим Витрина (Магазин)](reports/screenshots/02_retail.png)
+
+  - *Вкладка «История и экспорт»* ([`03_history.png`](reports/screenshots/03_history.png) — баланс рациона за сегодня, фильтры и экспорт CSV / JSON):
+
+    ![Вкладка История и экспорт](reports/screenshots/03_history.png)
 - **Известные ограничения:**
   - При сильном перекрытии в плотных связках или корзинках при `imgsz=640` глубокие плоды могут детектироваться с пониженной уверенностью.
   - Автооценка массы в `weight_estimator.py` основана на площади контура без физического эталона (монеты/весов) в кадре и носит ориентировочный характер — для точного расчёта КБЖУ пользователь всегда может скорректировать граммы вручную.
-  - Визуально близкие нецелевые плоды (хурма, мандарины, клементины) требуют калиброванного порога `conf_threshold` и наличия в `neg_*` обучающей выборки.
+  - Гладкие круглые предметы оранжевого цвета и близкие цитрусовые (мандарины, клементины, хурма) являются основным источником `FP` для класса `orange` (`Precision = 0.6364` на `own_val`), что компенсируется калиброванным порогом `conf_threshold = 0.54` и хард-негативами в обучении.
 
 ---
 

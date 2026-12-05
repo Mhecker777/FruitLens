@@ -976,11 +976,115 @@ async function copyNutritionSummary() {
   );
 }
 
+const RETAIL_STORAGE_KEY = "fruitlens.retailShelfConfig.v1";
 let _customZoneSeq = 1;
 
 function nextCustomZoneId() {
   _customZoneSeq += 1;
   return `cz_${Date.now().toString(36)}_${_customZoneSeq}`;
+}
+
+function saveRetailConfig() {
+  try {
+    if (typeof localStorage === "undefined") return;
+    const payload = {
+      layout: state.retailLayout,
+      norm: state.retailNorm,
+      zoneSpecs: state.retailZoneSpecs.map((z) => ({
+        id: String(z.id || nextCustomZoneId()),
+        name: String(z.name || "Полка"),
+        rx1: Number(z.rx1),
+        ry1: Number(z.ry1),
+        rx2: Number(z.rx2),
+        ry2: Number(z.ry2),
+        targetClass: CLASS_NAMES.includes(z.targetClass) ? z.targetClass : "any",
+        norm: Math.max(1, Math.round(Number(z.norm) || state.retailNorm || 10)),
+      })),
+    };
+    localStorage.setItem(RETAIL_STORAGE_KEY, JSON.stringify(payload));
+  } catch {
+    /* ignore storage quota or privacy restrictions */
+  }
+}
+
+function loadRetailConfig() {
+  const validLayouts = new Set(["2_rows", "3_rows", "grid_2x2", "full", "custom"]);
+  try {
+    if (typeof localStorage === "undefined") {
+      return getRetailZoneTemplates(state.retailLayout, state.retailNorm);
+    }
+    const raw = localStorage.getItem(RETAIL_STORAGE_KEY);
+    if (!raw) {
+      return getRetailZoneTemplates(state.retailLayout, state.retailNorm);
+    }
+    const parsed = JSON.parse(raw);
+    if (!parsed || typeof parsed !== "object") {
+      return getRetailZoneTemplates(state.retailLayout, state.retailNorm);
+    }
+    if (validLayouts.has(parsed.layout)) {
+      state.retailLayout = parsed.layout;
+    }
+    const parsedNorm = Math.round(Number(parsed.norm));
+    if (Number.isFinite(parsedNorm) && parsedNorm >= 1 && parsedNorm <= 500) {
+      state.retailNorm = parsedNorm;
+    }
+    if (Array.isArray(parsed.zoneSpecs)) {
+      const cleaned = parsed.zoneSpecs
+        .filter((z) => z && typeof z === "object")
+        .map((z, i) => {
+          const rx1 = Math.max(0, Math.min(1, Number(z.rx1)));
+          const ry1 = Math.max(0, Math.min(1, Number(z.ry1)));
+          const rx2 = Math.max(0, Math.min(1, Number(z.rx2)));
+          const ry2 = Math.max(0, Math.min(1, Number(z.ry2)));
+          if (
+            !Number.isFinite(rx1) ||
+            !Number.isFinite(ry1) ||
+            !Number.isFinite(rx2) ||
+            !Number.isFinite(ry2) ||
+            rx2 <= rx1 ||
+            ry2 <= ry1
+          ) {
+            return null;
+          }
+          const zNorm = Math.round(Number(z.norm));
+          return {
+            id: typeof z.id === "string" && z.id ? z.id : `restored_${i + 1}`,
+            name: typeof z.name === "string" && z.name.trim() ? z.name.trim().slice(0, 40) : `Полка ${i + 1}`,
+            rx1,
+            ry1,
+            rx2,
+            ry2,
+            targetClass: CLASS_NAMES.includes(z.targetClass) ? z.targetClass : "any",
+            norm: Number.isFinite(zNorm) && zNorm >= 1 && zNorm <= 500 ? zNorm : state.retailNorm,
+          };
+        })
+        .filter(Boolean);
+      if (cleaned.length > 0 || state.retailLayout === "custom") {
+        return cleaned;
+      }
+    }
+  } catch {
+    /* fallback to defaults */
+  }
+  return getRetailZoneTemplates(state.retailLayout, state.retailNorm);
+}
+
+function downloadCanvasSnapshot() {
+  const canvas = document.getElementById("analyze-canvas");
+  if (!canvas || !analyzeCanvas || !analyzeCanvas.image) return;
+  try {
+    const rawName = state.currentAnalyze ? state.currentAnalyze.original_filename : "scene.jpg";
+    const stem = rawName.replace(/\.[^.]+$/, "") || "scene";
+    const link = document.createElement("a");
+    link.href = canvas.toDataURL("image/png");
+    link.download = `${stem}_fruitlens.png`;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    showToast("Разметка сохранена в PNG", "success");
+  } catch {
+    showToast("Не удалось сохранить PNG", "error");
+  }
 }
 
 function getRetailZoneTemplates(layout, defaultNorm = 10) {
@@ -1154,6 +1258,7 @@ function syncRetailHeaderAndCanvas() {
   document.querySelectorAll(".retail-layout-btn").forEach((b) => {
     b.classList.toggle("active", state.retailLayout !== "custom" && b.dataset.layout === state.retailLayout);
   });
+  saveRetailConfig();
 
   if (drawBtn) drawBtn.disabled = !state.currentAnalyze;
   if (clearBtn) clearBtn.disabled = !state.retailZoneSpecs.length;
@@ -1407,10 +1512,12 @@ async function handleAnalyzeFile(file) {
   const stage = document.getElementById("canvas-stage");
   const overlay = document.getElementById("analyze-loading");
   const pickBtn = document.getElementById("btn-pick-another");
+  const dlBtn = document.getElementById("btn-download-canvas");
 
   dropzone.classList.add("hidden");
   stage.classList.remove("hidden");
   pickBtn.classList.remove("hidden");
+  if (dlBtn) dlBtn.classList.remove("hidden");
   overlay.classList.remove("hidden");
 
   try {
@@ -1467,6 +1574,7 @@ async function handleAnalyzeFile(file) {
       dropzone.classList.remove("hidden");
       stage.classList.add("hidden");
       pickBtn.classList.add("hidden");
+      if (dlBtn) dlBtn.classList.add("hidden");
     }
   } finally {
     overlay.classList.add("hidden");
@@ -1884,6 +1992,8 @@ function initUI() {
     }
   });
   document.getElementById("btn-pick-another").addEventListener("click", () => fileInput.click());
+  const dlCanvasBtn = document.getElementById("btn-download-canvas");
+  if (dlCanvasBtn) dlCanvasBtn.addEventListener("click", downloadCanvasSnapshot);
 
   fileInput.addEventListener("change", () => {
     if (fileInput.files && fileInput.files[0]) {
@@ -1954,7 +2064,11 @@ function initUI() {
   document.getElementById("btn-copy-summary").addEventListener("click", copyNutritionSummary);
 
   // Product mode switcher (Diary vs Retail Shelf Audit) & Retail controls
-  state.retailZoneSpecs = getRetailZoneTemplates(state.retailLayout, state.retailNorm);
+  state.retailZoneSpecs = loadRetailConfig();
+  document.getElementById("retail-norm-input").value = String(state.retailNorm);
+  document.querySelectorAll(".retail-layout-btn").forEach((b) => {
+    b.classList.toggle("active", state.retailLayout !== "custom" && b.dataset.layout === state.retailLayout);
+  });
 
   document.querySelectorAll(".mode-btn").forEach((btn) => {
     btn.addEventListener("click", () => applyProductMode(btn.dataset.mode));
