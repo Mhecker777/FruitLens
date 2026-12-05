@@ -5,27 +5,27 @@
   "scene_overlap": 0,
   "dhash_cross_split_collisions": 0,
   "total": {
-    "images": 413,
-    "positives": 285,
-    "negatives": 128,
-    "scenes": 8,
+    "images": 526,
+    "positives": 368,
+    "negatives": 158,
+    "scenes": 10,
     "class_instances": {
-      "apple": 785,
-      "banana": 177,
-      "pear": 112,
-      "orange": 63
+      "apple": 876,
+      "banana": 228,
+      "pear": 135,
+      "orange": 165
     }
   },
   "own_train": {
-    "images": 248,
-    "positives": 153,
-    "negatives": 95,
-    "scenes": 6,
+    "images": 361,
+    "positives": 236,
+    "negatives": 125,
+    "scenes": 8,
     "class_instances": {
-      "apple": 679,
-      "banana": 115,
-      "pear": 68,
-      "orange": 48
+      "apple": 770,
+      "banana": 166,
+      "pear": 91,
+      "orange": 150
     }
   },
   "own_val": {
