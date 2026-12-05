@@ -1,0 +1,106 @@
+{
+  "mode": "baseline_oiv7",
+  "dataset_dir": "data\\own_val",
+  "weights_ref": "yolov8l-oiv7.pt",
+  "weights_sha256": "",
+  "imgsz": 640,
+  "coco": {
+    "mAP50": 0.822504,
+    "mAP50_95": 0.790324
+  },
+  "operating_point": {
+    "conf_threshold": 0.4,
+    "iou_threshold": 0.5,
+    "num_images": 165,
+    "empty_scenes_total": 33,
+    "empty_scenes_clean": 33,
+    "empty_scene_clean_rate": 1.0,
+    "macro_f1": 0.733367,
+    "micro_precision": 0.91018,
+    "micro_recall": 0.669604,
+    "micro_f1": 0.771574,
+    "mae_total": 0.484848,
+    "mae_macro_class": 0.127273,
+    "per_class": {
+      "apple": {
+        "tp": 77,
+        "fp": 6,
+        "fn": 29,
+        "precision": 0.927711,
+        "recall": 0.726415,
+        "f1": 0.814815,
+        "mae": 0.212121
+      },
+      "banana": {
+        "tp": 37,
+        "fp": 6,
+        "fn": 25,
+        "precision": 0.860465,
+        "recall": 0.596774,
+        "f1": 0.704762,
+        "mae": 0.151515
+      },
+      "pear": {
+        "tp": 31,
+        "fp": 2,
+        "fn": 13,
+        "precision": 0.939394,
+        "recall": 0.704545,
+        "f1": 0.805195,
+        "mae": 0.090909
+      },
+      "orange": {
+        "tp": 7,
+        "fp": 1,
+        "fn": 8,
+        "precision": 0.875,
+        "recall": 0.466667,
+        "f1": 0.608696,
+        "mae": 0.054545
+      }
+    }
+  },
+  "latency": {
+    "samples": 165,
+    "mean_ms": 31.54,
+    "median_ms": 31.21,
+    "p95_ms": 35.42,
+    "fps": 31.7
+  },
+  "hardware": {
+    "os": "Windows-11-10.0.26300-SP0",
+    "machine": "AMD64",
+    "processor": "AMD64 Family 26 Model 96 Stepping 0, AuthenticAMD",
+    "cpu_count": 16,
+    "ram_gb": 31.12,
+    "python_version": "3.12.10",
+    "torch_version": "2.11.0+cu128",
+    "ultralytics_version": "8.4.227",
+    "mps_available": false,
+    "cuda_available": true,
+    "device": "cuda"
+  },
+  "error_gallery": {
+    "top_fp": [
+      "top_fp_01_scene_01_kitchen__0019.jpg",
+      "top_fp_02_scene_01_kitchen__0026.jpg",
+      "top_fp_03_scene_01_kitchen__0033.jpg",
+      "top_fp_04_scene_01_kitchen__0052.jpg",
+      "top_fp_05_scene_01_kitchen__0058.jpg"
+    ],
+    "top_fn": [
+      "top_fn_01_scene_01_kitchen__0078.jpg",
+      "top_fn_02_scene_01_kitchen__0104.jpg",
+      "top_fn_03_scene_01_kitchen__0066.jpg",
+      "top_fn_04_scene_01_kitchen__0131.jpg",
+      "top_fn_05_scene_01_kitchen__0054.jpg"
+    ],
+    "best_hard": [
+      "best_hard_01_scene_01_kitchen__0097.jpg",
+      "best_hard_02_scene_01_kitchen__0098.jpg",
+      "best_hard_03_scene_01_kitchen__0099.jpg",
+      "best_hard_04_scene_01_kitchen__0103.jpg",
+      "best_hard_05_scene_01_kitchen__0132.jpg"
+    ]
+  }
+}

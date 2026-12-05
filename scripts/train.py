@@ -200,6 +200,7 @@ def run_stage2(
     lr0: float | None = None,
     close_mosaic: int = 10,
     mosaic: float = 0.25,
+    freeze: int | None = None,
 ) -> Path:
     """Fine-tune Stage 2 on own_train (2x) + curated external, validating strictly on own_val."""
     from ultralytics import YOLO
@@ -211,12 +212,14 @@ def run_stage2(
 
     init_lr0 = lr0 if lr0 is not None else 0.0002
     logger.info(
-        "Starting Stage 2 fine-tuning: init=%s, data=%s, device=%s, epochs=%d, lr0=%.5f, opt=AdamW",
+        "Starting Stage 2 fine-tuning: init=%s, data=%s, device=%s, epochs=%d, lr0=%.5f, "
+        "opt=AdamW, freeze=%s",
         stage1_weights,
         data_yaml,
         device,
         epochs,
         init_lr0,
+        freeze,
     )
     model = YOLO(str(stage1_weights))
     results = model.train(
@@ -228,7 +231,9 @@ def run_stage2(
         optimizer="AdamW",
         lr0=init_lr0,
         lrf=0.1,
-        warmup_epochs=2.0,
+        warmup_epochs=1.0,
+        warmup_bias_lr=init_lr0,
+        freeze=freeze,
         mosaic=mosaic,
         mixup=0.0,
         erasing=0.0,
@@ -329,6 +334,12 @@ def parse_args() -> argparse.Namespace:
     parser.add_argument("--epochs", type=int, default=None, help="Override epoch count.")
     parser.add_argument("--batch", type=int, default=16, help="Batch size.")
     parser.add_argument("--workers", type=int, default=4, help="DataLoader worker processes.")
+    parser.add_argument(
+        "--freeze",
+        type=int,
+        default=None,
+        help="Optional number of initial layers to freeze during Stage 2.",
+    )
     parser.add_argument("--device", default="auto", help="Device: auto, mps, cuda, or cpu.")
     parser.add_argument(
         "--time-limit-sec",
@@ -388,6 +399,7 @@ def main() -> int:
             lr0=args.lr0,
             close_mosaic=args.close_mosaic,
             mosaic=stage2_mosaic,
+            freeze=args.freeze,
         )
 
     return 0

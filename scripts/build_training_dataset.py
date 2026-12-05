@@ -620,17 +620,41 @@ def build_stage2(args: argparse.Namespace, logger) -> int:
     )
 
     rng = random.Random(args.seed)
-    # Prioritize complex external shots (>= 2 objects or pear/multi-banana)
-    ext_pos_pool.sort(
-        key=lambda r: (
-            -(len(r.boxes) >= 2),
-            -(any(b[0] in (1, 2) for b in r.boxes)),
-            rng.random(),
-        )
-    )
+    rng.shuffle(ext_pos_pool)
     rng.shuffle(ext_neg_pool)
 
-    sampled_ext_pos = ext_pos_pool[: args.stage2_ext_positives]
+    # Class-balanced selection across all 4 fruit classes (prioritizing multi-object scenes)
+    target_pos = args.stage2_ext_positives
+    selected_ids: set[str] = set()
+    sampled_ext_pos: list[SampleRecord] = []
+
+    per_class_buckets: dict[int, list[SampleRecord]] = {cls_id: [] for cls_id in (3, 2, 1, 0)}
+    for rec in ext_pos_pool:
+        rec_classes = {b[0] for b in rec.boxes}
+        for cls_id in per_class_buckets:
+            if cls_id in rec_classes:
+                per_class_buckets[cls_id].append(rec)
+    for cls_id in per_class_buckets:
+        per_class_buckets[cls_id].sort(key=lambda r: -(len(r.boxes) >= 2))
+
+    bucket_cursors = {cls_id: 0 for cls_id in per_class_buckets}
+    while len(sampled_ext_pos) < target_pos:
+        progressed = False
+        for cls_id in (3, 2, 1, 0):  # minority-first: orange, pear, banana, apple
+            bucket = per_class_buckets[cls_id]
+            while bucket_cursors[cls_id] < len(bucket):
+                cand = bucket[bucket_cursors[cls_id]]
+                bucket_cursors[cls_id] += 1
+                if cand.sample_id not in selected_ids:
+                    selected_ids.add(cand.sample_id)
+                    sampled_ext_pos.append(cand)
+                    progressed = True
+                    break
+            if len(sampled_ext_pos) >= target_pos:
+                break
+        if not progressed:
+            break
+
     sampled_ext_neg = ext_neg_pool[: args.stage2_ext_negatives]
 
     out_dir = args.stage2_out

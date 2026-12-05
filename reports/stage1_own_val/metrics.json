@@ -1,0 +1,106 @@
+{
+  "mode": "stage1",
+  "dataset_dir": "data\\own_val",
+  "weights_ref": "D:\\main\\hackAIRI\\FruitLens\\weights\\stage1_ext.pt",
+  "weights_sha256": "384013b93c4a9532c8625bab692f370b5546a5617ef0b5230a126315864a4f11",
+  "imgsz": 640,
+  "coco": {
+    "mAP50": 0.877756,
+    "mAP50_95": 0.58573
+  },
+  "operating_point": {
+    "conf_threshold": 0.45,
+    "iou_threshold": 0.5,
+    "num_images": 165,
+    "empty_scenes_total": 33,
+    "empty_scenes_clean": 28,
+    "empty_scene_clean_rate": 0.848485,
+    "macro_f1": 0.812774,
+    "micro_precision": 0.844828,
+    "micro_recall": 0.863436,
+    "micro_f1": 0.854031,
+    "mae_total": 0.248485,
+    "mae_macro_class": 0.086364,
+    "per_class": {
+      "apple": {
+        "tp": 93,
+        "fp": 2,
+        "fn": 13,
+        "precision": 0.978947,
+        "recall": 0.877358,
+        "f1": 0.925373,
+        "mae": 0.090909
+      },
+      "banana": {
+        "tp": 50,
+        "fp": 11,
+        "fn": 12,
+        "precision": 0.819672,
+        "recall": 0.806452,
+        "f1": 0.813008,
+        "mae": 0.090909
+      },
+      "pear": {
+        "tp": 39,
+        "fp": 11,
+        "fn": 5,
+        "precision": 0.78,
+        "recall": 0.886364,
+        "f1": 0.829787,
+        "mae": 0.09697
+      },
+      "orange": {
+        "tp": 14,
+        "fp": 12,
+        "fn": 1,
+        "precision": 0.538462,
+        "recall": 0.933333,
+        "f1": 0.682927,
+        "mae": 0.066667
+      }
+    }
+  },
+  "latency": {
+    "samples": 165,
+    "mean_ms": 38.57,
+    "median_ms": 38.29,
+    "p95_ms": 44.54,
+    "fps": 25.93
+  },
+  "hardware": {
+    "os": "Windows-11-10.0.26300-SP0",
+    "machine": "AMD64",
+    "processor": "AMD64 Family 26 Model 96 Stepping 0, AuthenticAMD",
+    "cpu_count": 16,
+    "ram_gb": 31.12,
+    "python_version": "3.12.10",
+    "torch_version": "2.11.0+cu128",
+    "ultralytics_version": "8.4.227",
+    "mps_available": false,
+    "cuda_available": true,
+    "device": "cuda"
+  },
+  "error_gallery": {
+    "top_fp": [
+      "top_fp_01_scene_01_kitchen__0070.jpg",
+      "top_fp_02_scene_01_kitchen__0072.jpg",
+      "top_fp_03_scene_01_kitchen__0064.jpg",
+      "top_fp_04_scene_01_kitchen__0069.jpg",
+      "top_fp_05_scene_01_kitchen__0078.jpg"
+    ],
+    "top_fn": [
+      "top_fn_01_scene_01_kitchen__0066.jpg",
+      "top_fn_02_scene_01_kitchen__0078.jpg",
+      "top_fn_03_scene_01_kitchen__0132.jpg",
+      "top_fn_04_scene_01_kitchen__0003.jpg",
+      "top_fn_05_scene_01_kitchen__0005.jpg"
+    ],
+    "best_hard": [
+      "best_hard_01_scene_01_kitchen__0130.jpg",
+      "best_hard_02_scene_01_kitchen__0097.jpg",
+      "best_hard_03_scene_01_kitchen__0098.jpg",
+      "best_hard_04_scene_01_kitchen__0099.jpg",
+      "best_hard_05_scene_01_kitchen__0102.jpg"
+    ]
+  }
+}

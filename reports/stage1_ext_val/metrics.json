@@ -1,0 +1,106 @@
+{
+  "mode": "stage1",
+  "dataset_dir": "data\\_tmp_ext_val",
+  "weights_ref": "D:\\main\\hackAIRI\\FruitLens\\weights\\stage1_ext.pt",
+  "weights_sha256": "384013b93c4a9532c8625bab692f370b5546a5617ef0b5230a126315864a4f11",
+  "imgsz": 640,
+  "coco": {
+    "mAP50": 0.788604,
+    "mAP50_95": 0.546123
+  },
+  "operating_point": {
+    "conf_threshold": 0.45,
+    "iou_threshold": 0.5,
+    "num_images": 679,
+    "empty_scenes_total": 210,
+    "empty_scenes_clean": 189,
+    "empty_scene_clean_rate": 0.9,
+    "macro_f1": 0.743145,
+    "micro_precision": 0.82526,
+    "micro_recall": 0.672462,
+    "micro_f1": 0.741067,
+    "mae_total": 1.086892,
+    "mae_macro_class": 0.287187,
+    "per_class": {
+      "apple": {
+        "tp": 492,
+        "fp": 90,
+        "fn": 115,
+        "precision": 0.845361,
+        "recall": 0.810544,
+        "f1": 0.827586,
+        "mae": 0.237113
+      },
+      "banana": {
+        "tp": 471,
+        "fp": 103,
+        "fn": 228,
+        "precision": 0.820557,
+        "recall": 0.67382,
+        "f1": 0.739984,
+        "mae": 0.296024
+      },
+      "pear": {
+        "tp": 62,
+        "fp": 25,
+        "fn": 17,
+        "precision": 0.712644,
+        "recall": 0.78481,
+        "f1": 0.746988,
+        "mae": 0.05891
+      },
+      "orange": {
+        "tp": 406,
+        "fp": 85,
+        "fn": 337,
+        "precision": 0.826884,
+        "recall": 0.546433,
+        "f1": 0.658023,
+        "mae": 0.556701
+      }
+    }
+  },
+  "latency": {
+    "samples": 679,
+    "mean_ms": 19.39,
+    "median_ms": 19.09,
+    "p95_ms": 22.88,
+    "fps": 51.58
+  },
+  "hardware": {
+    "os": "Windows-11-10.0.26300-SP0",
+    "machine": "AMD64",
+    "processor": "AMD64 Family 26 Model 96 Stepping 0, AuthenticAMD",
+    "cpu_count": 16,
+    "ram_gb": 31.12,
+    "python_version": "3.12.10",
+    "torch_version": "2.11.0+cu128",
+    "ultralytics_version": "8.4.227",
+    "mps_available": false,
+    "cuda_available": true,
+    "device": "cuda"
+  },
+  "error_gallery": {
+    "top_fp": [
+      "top_fp_01_lvis_val_000000313789.jpg",
+      "top_fp_02_lvis_train_000000051197.jpg",
+      "top_fp_03_lvis_train_000000239596.jpg",
+      "top_fp_04_oi_oi_test_ddb166900f73659c.jpg",
+      "top_fp_05_lvis_train_000000519105.jpg"
+    ],
+    "top_fn": [
+      "top_fn_01_oi_oi_train_1436f37d2f4047e0.jpg",
+      "top_fn_02_oi_oi_train_f100d315f2e69d9c.jpg",
+      "top_fn_03_oi_oi_train_a1d128a1cd8f13c5.jpg",
+      "top_fn_04_oi_oi_train_0332e83343dcf7b1.jpg",
+      "top_fn_05_lvis_val_000000313789.jpg"
+    ],
+    "best_hard": [
+      "best_hard_01_lvis_train_000000392330.jpg",
+      "best_hard_02_lvis_train_000000239565.jpg",
+      "best_hard_03_kaggle_train_banana_37.jpg",
+      "best_hard_04_lvis_train_000000079111.jpg",
+      "best_hard_05_lvis_train_000000179462.jpg"
+    ]
+  }
+}
