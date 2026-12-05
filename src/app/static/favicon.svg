@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48" width="48" height="48">
+  <defs>
+    <linearGradient id="fruitGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#F59E0B" />
+      <stop offset="100%" stop-color="#EF4444" />
+    </linearGradient>
+    <linearGradient id="leafGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#10B981" />
+      <stop offset="100%" stop-color="#059669" />
+    </linearGradient>
+  </defs>
+  <rect x="1" y="1" width="46" height="46" rx="11" fill="#FFFFFF" stroke="#E2E8F0" stroke-width="1.5" />
+  <g transform="translate(-5, -2)">
+    <path d="M 10 20 L 10 10 L 20 10" fill="none" stroke="#475569" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round" />
+    <path d="M 38 10 L 48 10 L 48 20" fill="none" stroke="#475569" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round" />
+    <path d="M 10 32 L 10 42 L 20 42" fill="none" stroke="#475569" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round" />
+    <path d="M 38 42 L 48 42 L 48 32" fill="none" stroke="#475569" stroke-width="3.2" stroke-linecap="round" stroke-linejoin="round" />
+    <circle cx="29" cy="28" r="10.5" fill="url(#fruitGrad)" />
+    <path d="M 29 17.5 C 29 9.5 39 9.5 39 9.5 C 39 17.5 29 17.5 29 17.5 Z" fill="url(#leafGrad)" />
+  </g>
+</svg>

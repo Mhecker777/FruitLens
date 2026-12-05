@@ -38,6 +38,8 @@ def test_health_and_nutrition_reference(api_client: TestClient) -> None:
     root_resp = api_client.get("/")
     assert root_resp.status_code == 200
     assert "FruitLens" in root_resp.text
+    assert "brand-title-accent" in root_resp.text
+    assert "/static/favicon.svg" in root_resp.text
     assert "http://" not in root_resp.text and "https://" not in root_resp.text
     assert "toggle-confidence" in root_resp.text
     assert "btn-reset-medium" in root_resp.text
@@ -60,6 +62,19 @@ def test_health_and_nutrition_reference(api_client: TestClient) -> None:
     assert css_resp.status_code == 200
     assert "--color-apple" in css_resp.text
     assert ".macro-balance-bar" in css_resp.text
+
+    favicon_resp = api_client.get("/static/favicon.svg")
+    assert favicon_resp.status_code == 200
+    assert "image/svg+xml" in favicon_resp.headers.get("content-type", "")
+    assert "fruitGrad" in favicon_resp.text
+
+    favicon_ico_resp = api_client.get("/favicon.ico")
+    assert favicon_ico_resp.status_code == 200
+    assert "image/svg+xml" in favicon_ico_resp.headers.get("content-type", "")
+
+    logo_resp = api_client.get("/static/logo.svg")
+    assert logo_resp.status_code == 200
+    assert "Fruit" in logo_resp.text and "Lens" in logo_resp.text
 
     js_resp = api_client.get("/static/app.js")
     assert js_resp.status_code == 200

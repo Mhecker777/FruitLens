@@ -4,22 +4,35 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>FruitLens — Визуальный учёт фруктов и КБЖУ</title>
-  <link rel="stylesheet" href="/static/styles.css?v=6" />
+  <link rel="icon" type="image/svg+xml" href="/static/favicon.svg?v=1" />
+  <link rel="stylesheet" href="/static/styles.css?v=7" />
 </head>
 <body>
   <header class="app-header">
     <div class="header-inner">
       <div class="brand">
         <span class="brand-logo" aria-hidden="true">
-          <svg width="26" height="26" viewBox="0 0 28 28" fill="none">
-            <rect width="28" height="28" rx="8" fill="#0F172A" />
-            <circle cx="14" cy="15" r="7" stroke="#22C55E" stroke-width="2.2" />
-            <rect x="6" y="7" width="16" height="16" rx="3" stroke="#EF4444" stroke-width="1.5" stroke-dasharray="3 2" />
-            <circle cx="14" cy="15" r="2.2" fill="#EAB308" />
+          <svg width="36" height="36" viewBox="4 2 50 48" fill="none">
+            <defs>
+              <linearGradient id="brandFruitGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+                <stop offset="0%" stop-color="#F59E0B" />
+                <stop offset="100%" stop-color="#EF4444" />
+              </linearGradient>
+              <linearGradient id="brandLeafGrad" x1="0%" y1="0%" x2="100%" y2="100%">
+                <stop offset="0%" stop-color="#10B981" />
+                <stop offset="100%" stop-color="#059669" />
+              </linearGradient>
+            </defs>
+            <path d="M 8 18 L 8 8 L 18 8" fill="none" stroke="#475569" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" />
+            <path d="M 40 8 L 50 8 L 50 18" fill="none" stroke="#475569" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" />
+            <path d="M 8 34 L 8 44 L 18 44" fill="none" stroke="#475569" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" />
+            <path d="M 40 44 L 50 44 L 50 34" fill="none" stroke="#475569" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" />
+            <circle cx="29" cy="28" r="11" fill="url(#brandFruitGrad)" />
+            <path d="M 29 17 C 29 9 39 9 39 9 C 39 17 29 17 29 17 Z" fill="url(#brandLeafGrad)" />
           </svg>
         </span>
         <div class="brand-text">
-          <span class="brand-title">FruitLens</span>
+          <span class="brand-title">Fruit<span class="brand-title-accent">Lens</span></span>
           <span class="brand-sub">Распознавание фруктов и расчёт КБЖУ</span>
         </div>
       </div>

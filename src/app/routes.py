@@ -56,6 +56,15 @@ def serve_index() -> FileResponse:
     return FileResponse(index_path, media_type="text/html; charset=utf-8")
 
 
+@router.get("/favicon.ico", include_in_schema=False)
+def serve_favicon() -> FileResponse:
+    """Serve the FruitLens SVG favicon for default browser requests."""
+    favicon_path = STATIC_DIR / "favicon.svg"
+    if not favicon_path.exists():
+        raise HTTPException(status_code=404, detail="Favicon not found.")
+    return FileResponse(favicon_path, media_type="image/svg+xml")
+
+
 @router.get("/media/images/{filename}", include_in_schema=False)
 def serve_saved_image(
     filename: str,
