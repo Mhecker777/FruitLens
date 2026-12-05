@@ -3,7 +3,8 @@
 > **Tag:** `v1.0-submission` *(финальная версия к сдаче)*  
 > **Commit:** `v1.0-submission` *(актуальный коммит релиза привязан к тегу `v1.0-submission`)*  
 > **Frozen Config:** [`configs/inference.yaml`](configs/inference.yaml)  
-> **Weights SHA-256:** `2339e8659ba03f95cf8ff4946488d294c5074217e8ae015fe5cb36367180d61a` *(`weights/best.pt`, `yolo26l`, `conf_threshold: 0.54`)*
+> **Weights SHA-256:** `2339e8659ba03f95cf8ff4946488d294c5074217e8ae015fe5cb36367180d61a` *(`weights/best.pt`, `yolo26l`, `conf_threshold: 0.54`)*  
+> **Own Dataset (Google Drive):** https://drive.google.com/drive/folders/1pNZgLs3xUs7UdBoXzpcpoyBsilL4b650?usp=sharing *(собственные фото и разметка `own_train` / `own_val`, `526` кадров)*
 
 ---
 
@@ -144,7 +145,8 @@ hackaton_AIRI/
 3. **Google Open Images V5** (`scripts/download_open_images.py`) — строгая фильтрация позитивов (`IsGroupOf=0`, `IsDepiction=0`) и хард-негативов с исключением целевых классов и зонтичного `Fruit /m/02xwb`.
 
 ### Собственная съёмка и разбиение `own_train` / `own_val`
-По фактическому отчёту [`reports/dataset_summary.md`](reports/dataset_summary.md) (`GroupSplit` seed `3`, `0` пересечений по сценам, `0` коллизий `dHash` между train и val; проверены визуальные коллажи [`reports/label_audit/own_train_collage_01.jpg`](reports/label_audit/own_train_collage_01.jpg) и [`reports/label_audit/own_val_collage_01.jpg`](reports/label_audit/own_val_collage_01.jpg)):
+- **Ссылка на собственный датасет (фото и разметка `own_train` / `own_val`):** https://drive.google.com/drive/folders/1pNZgLs3xUs7UdBoXzpcpoyBsilL4b650?usp=sharing
+- По фактическому отчёту [`reports/dataset_summary.md`](reports/dataset_summary.md) (`GroupSplit` seed `3`, `0` пересечений по сценам, `0` коллизий `dHash` между train и val; проверены визуальные коллажи [`reports/label_audit/own_train_collage_01.jpg`](reports/label_audit/own_train_collage_01.jpg) и [`reports/label_audit/own_val_collage_01.jpg`](reports/label_audit/own_val_collage_01.jpg)):
 
 | Сплит | Кадры всего | Позитивы | Негативы | Сцены | `apple` | `banana` | `pear` | `orange` |
 |---|---:|---:|---:|---:|---:|---:|---:|---:|
@@ -289,6 +291,7 @@ PYTORCH_ENABLE_MPS_FALLBACK=1 MPLBACKEND=Agg .venv/bin/pytest -v
 
 - **Автор проекта:** Марк Воронов — сбор и верификация разметки собственных фотографий, архитектура пайплайна, обучение, интеграция бэкенда и веб-интерфейса, защита проекта.
 - **Инструменты и AI-ассистент:** Python 3.12, Ultralytics YOLO26l, PyTorch, OpenCV, FastAPI, Pydantic, SQLite, `pycocotools`, Ruff, Pytest; при разработке использовался AI-ассистент **Hydrogen**.
+- **Собственный датасет (`own_train` / `own_val`, 526 фото и разметка):** https://drive.google.com/drive/folders/1pNZgLs3xUs7UdBoXzpcpoyBsilL4b650?usp=sharing
 - **Внешние датасеты и стандарты:**
   - Kaggle *Fruit Images for Object Detection*: https://www.kaggle.com/datasets/mbkinaci/fruit-images-for-object-detection
   - Kaggle *LVIS Fruits and Vegetables Dataset*: https://www.kaggle.com/datasets/henningheyen/lvis-fruits-and-vegetables-dataset
