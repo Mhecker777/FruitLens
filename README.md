@@ -1,10 +1,47 @@
-# FruitLens — Локальный визуальный учёт фруктов, КБЖУ и аудит витрин
+# FruitLens
 
-> **Tag:** `v1.0-submission` *(финальная версия к сдаче)*  
-> **Commit:** `v1.0-submission` *(актуальный коммит релиза привязан к тегу `v1.0-submission`)*  
-> **Frozen Config:** [`configs/inference.yaml`](configs/inference.yaml)  
-> **Weights SHA-256:** `2339e8659ba03f95cf8ff4946488d294c5074217e8ae015fe5cb36367180d61a` *(`weights/best.pt`, `yolo26l`, `conf_threshold: 0.54`)*  
-> **Own Dataset (Google Drive):** https://drive.google.com/drive/folders/1pNZgLs3xUs7UdBoXzpcpoyBsilL4b650?usp=sharing *(собственные фото и разметка `own_train` / `own_val`, `526` кадров)*
+Находит на фото яблоки, бананы, груши и апельсины, считает их и прикидывает вес и калории. Работает на обычном компьютере без интернета.
+
+**Призёр хакатона AIRI в МИФИ, декабрь 2026.** Делали вдвоём: [Марк Воронов](https://github.com/Mhecker777) и Дмитрий Антонов.
+
+![FruitLens нашёл 94 яблока в двух ящиках](reports/screenshots/05_dense_apples_94.jpg)
+
+## Главное
+
+- **Модель:** YOLO26l, обучена в два этапа. Сначала открытые датасеты, потом 526 наших фото.
+- **Проверка без подгонки:** порог уверенности подбирали только на своих отложенных фото. Перед прогоном на наборе организаторов веса и настройки заморозили.
+- **Приложение:** подсчёт, вес и калории, дневник, проверка полок в магазине, история, выгрузка в CSV и JSON.
+- **Тесты:** 39 штук на pytest.
+
+| Где проверяли | Фото | mAP50 | Macro F1 |
+|---|---:|---:|---:|
+| Готовая модель на наших отложенных фото | 165 | 0,82 | 0,73 |
+| **FruitLens на наших отложенных фото** | 165 | **0,93** | **0,87** |
+| **FruitLens на наборе организаторов** | 367 | **0,90** | **0,87** |
+| FruitLens на фото из открытых датасетов | 679 | 0,77 | 0,70 |
+
+**Слабое место:** на фото из открытых датасетов модель пропускает около 40% фруктов (последняя строка таблицы). Вес оценивается по площади на снимке, поэтому он приблизительный.
+
+## Быстрый старт
+
+Нужны Python 3.12 и [uv](https://docs.astral.sh/uv/). Веса модели уже лежат в репозитории.
+
+```bash
+git clone https://github.com/Mhecker777/FruitLens.git && cd FruitLens
+uv venv .venv --python 3.12
+uv pip install --python .venv/bin/python -r requirements.txt
+PYTORCH_ENABLE_MPS_FALLBACK=1 .venv/bin/python -m uvicorn src.app.main:app --port 8000
+```
+
+Приложение откроется на http://localhost:8000. Команды для Windows и видеокарты NVIDIA есть в [разделе 2](#2-установка-и-запуск).
+
+## Версия, сданная на хакатоне
+
+- **Tag:** `v1.0-submission` *(финальная версия к сдаче)*
+- **Commit:** `v1.0-submission` *(актуальный коммит релиза привязан к тегу `v1.0-submission`)*
+- **Frozen Config:** [`configs/inference.yaml`](configs/inference.yaml)
+- **Weights SHA-256:** `2339e8659ba03f95cf8ff4946488d294c5074217e8ae015fe5cb36367180d61a` *(`weights/best.pt`, `yolo26l`, `conf_threshold: 0.54`)*
+- **Own Dataset (Google Drive):** https://drive.google.com/drive/folders/1pNZgLs3xUs7UdBoXzpcpoyBsilL4b650?usp=sharing *(собственные фото и разметка `own_train` / `own_val`, `526` кадров)*
 
 ---
 
